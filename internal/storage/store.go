@@ -34,6 +34,7 @@ type Record struct {
 	SeedingTime time.Duration `json:"seeding_time"`
 	RatioLimit  float64   `json:"ratio_limit,omitempty"`
 	TimeLimit   time.Duration `json:"time_limit,omitempty"`
+	DisplayName string    `json:"display_name,omitempty"`
 	Trackers    [][]string `json:"trackers,omitempty"`
 	WebSeeds    []string   `json:"web_seeds,omitempty"`
 }

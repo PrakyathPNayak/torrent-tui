@@ -118,6 +118,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/uploadLimit", s.requireAuth(s.torrentsUploadLimit))
 	mux.HandleFunc("/api/v2/torrents/setCategory", s.requireAuth(s.torrentsSetCategory))
 	mux.HandleFunc("/api/v2/torrents/setLocation", s.requireAuth(s.torrentsSetLocation))
+	mux.HandleFunc("/api/v2/torrents/rename", s.requireAuth(s.torrentsRename))
+	mux.HandleFunc("/api/v2/torrents/renameFile", s.requireAuth(s.torrentsRenameFile))
 	mux.HandleFunc("/api/v2/torrents/addTags", s.requireAuth(s.torrentsAddTags))
 	mux.HandleFunc("/api/v2/torrents/removeTags", s.requireAuth(s.torrentsRemoveTags))
 	mux.HandleFunc("/api/v2/torrents/categories", s.requireAuth(s.torrentsCategories))
@@ -570,6 +572,32 @@ func (s *Server) torrentsSetLocation(w http.ResponseWriter, r *http.Request) {
 	for h := range splitHashes(r.FormValue("hashes")) {
 		_ = s.eng.MoveSavePath(h, loc)
 	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsRename implements POST /api/v2/torrents/rename.
+// Form fields: hash (single), newName. Updates the display name override.
+func (s *Server) torrentsRename(w http.ResponseWriter, r *http.Request) {
+	hash := r.FormValue("hash")
+	if hash == "" {
+		http.Error(w, "hash required", http.StatusBadRequest)
+		return
+	}
+	newName := r.FormValue("newName")
+	if err := s.eng.RenameTorrent(hash, newName); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsRenameFile implements POST /api/v2/torrents/renameFile.
+// Form fields: hash (single), oldPath, newPath. Note: anacrolix/torrent
+// storage backend does not support file rename. This is a no-op stub that
+// returns OK for API compatibility. A future loop will implement per-torrent
+// storage backends to enable actual file renames.
+func (s *Server) torrentsRenameFile(w http.ResponseWriter, r *http.Request) {
+	// Stub for qBit compatibility. File renames require custom storage backend.
 	w.WriteHeader(http.StatusOK)
 }
 

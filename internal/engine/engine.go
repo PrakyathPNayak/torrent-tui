@@ -136,6 +136,7 @@ type torrentMeta struct {
 	ulLimitBps   int
 	ratioLimit   float64       // 0 = use global
 	timeLimit    time.Duration // 0 = use global
+	displayName  string        // user-facing override; empty = use t.Name()
 }
 
 // Engine is the wrapper. It is safe for concurrent use.
@@ -598,10 +599,10 @@ func (e *Engine) snapshotLocked(tm *torrentMeta) Snapshot {
 	stats := t.Stats()
 	info := t.Info()
 	var name string
-	if info != nil {
-		name = t.Name()
+	if tm.displayName != "" {
+		name = tm.displayName
 	} else {
-		name = t.Name() // returns InfoHash hex if no info yet
+		name = t.Name()
 	}
 	tot := int64(0)
 	if info != nil {
@@ -993,6 +994,25 @@ func (e *Engine) SetSeedLimits(hash string, ratio float64, timeLimit time.Durati
 	}
 	tm.ratioLimit = ratio
 	tm.timeLimit = timeLimit
+	e.mu.Unlock()
+	e.persistRecord(tm, "")
+	return nil
+}
+
+// RenameTorrent sets the user-facing display name override for a torrent.
+// Pass empty string to revert to the default metadata name.
+func (e *Engine) RenameTorrent(hash, newName string) error {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		e.mu.Unlock()
+		return errors.New("torrent not found")
+	}
+	tm.displayName = newName
 	e.mu.Unlock()
 	e.persistRecord(tm, "")
 	return nil

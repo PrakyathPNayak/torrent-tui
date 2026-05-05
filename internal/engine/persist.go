@@ -31,6 +31,7 @@ func (e *Engine) persistRecord(tm *torrentMeta, magnet string) {
 		CompletedAt: tm.completedAt,
 		RatioLimit: tm.ratioLimit,
 		TimeLimit:  tm.timeLimit,
+		DisplayName: tm.displayName,
 	}
 	if t.Info() != nil {
 		var buf bytes.Buffer
@@ -103,6 +104,7 @@ func (e *Engine) LoadAll() (int, error) {
 			t.completedAt = r.CompletedAt
 			t.ratioLimit = r.RatioLimit
 			t.timeLimit = r.TimeLimit
+			t.displayName = r.DisplayName
 			count++
 		}
 	}
