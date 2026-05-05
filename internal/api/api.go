@@ -123,6 +123,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/createCategory", s.requireAuth(s.torrentsCreateCategory))
 	mux.HandleFunc("/api/v2/torrents/editCategory", s.requireAuth(s.torrentsCreateCategory))
 	mux.HandleFunc("/api/v2/torrents/removeCategories", s.requireAuth(s.torrentsRemoveCategories))
+	mux.HandleFunc("/api/v2/torrents/tags", s.requireAuth(s.torrentsTags))
+	mux.HandleFunc("/api/v2/torrents/createTags", s.requireAuth(s.torrentsCreateTags))
+	mux.HandleFunc("/api/v2/torrents/deleteTags", s.requireAuth(s.torrentsDeleteTags))
 	mux.HandleFunc("/api/v2/torrents/add", s.requireAuth(s.torrentsAdd))
 }
 
@@ -654,6 +657,58 @@ func (s *Server) torrentsRemoveCategories(w http.ResponseWriter, r *http.Request
 			continue
 		}
 		s.eng.RemoveCategory(name)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsTags returns the union of all tags across configured + applied tags.
+// Unknown to qBit's exact spec details — emits a JSON array of strings.
+func (s *Server) torrentsTags(w http.ResponseWriter, r *http.Request) {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, snap := range s.eng.Snapshots() {
+		for _, t := range snap.Tags {
+			if t == "" || seen[t] {
+				continue
+			}
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// torrentsCreateTags is a no-op accept — qBit creates tags on first use; we
+// don't pre-register, but accepting the call keeps clients happy.
+func (s *Server) torrentsCreateTags(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsDeleteTags removes the named tags from every torrent that has them.
+func (s *Server) torrentsDeleteTags(w http.ResponseWriter, r *http.Request) {
+	rm := map[string]bool{}
+	for _, t := range splitCSV(r.FormValue("tags")) {
+		rm[t] = true
+	}
+	for _, snap := range s.eng.Snapshots() {
+		hit := false
+		for _, t := range snap.Tags {
+			if rm[t] {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		kept := make([]string, 0, len(snap.Tags))
+		for _, t := range snap.Tags {
+			if !rm[t] {
+				kept = append(kept, t)
+			}
+		}
+		_ = s.eng.SetTags(snap.InfoHash, kept)
 	}
 	w.WriteHeader(http.StatusOK)
 }
