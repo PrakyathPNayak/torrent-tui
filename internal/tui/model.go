@@ -107,6 +107,7 @@ func NewModel(cfgMgr *config.Manager, eng *engine.Engine) *Model {
 	m.search.engine = newSearchEngine(cfgMgr.Get())
 	m.registerActions()
 	m.registerSearchActions()
+	m.registerAltSpeedAction()
 	return m
 }
 

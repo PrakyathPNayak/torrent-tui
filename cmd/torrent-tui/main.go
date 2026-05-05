@@ -14,6 +14,7 @@ import (
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/hooks"
 	"torrent-tui/internal/rss"
+	"torrent-tui/internal/scheduler"
 	"torrent-tui/internal/stats"
 	"torrent-tui/internal/tracker"
 	"torrent-tui/internal/tui"
@@ -86,6 +87,9 @@ func main() {
 		st.Start(5*time.Second, 30*time.Second)
 	}
 
+	sched := scheduler.New(mgr, eng)
+	sched.Start(ctx)
+
 	var trk *tracker.Tracker
 	if cfg.Tracker.Enabled {
 		trk = tracker.New(tracker.Config{
@@ -105,6 +109,7 @@ func main() {
 		if st != nil {
 			st.Stop()
 		}
+		sched.Stop()
 		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
@@ -121,6 +126,7 @@ func main() {
 		if st != nil {
 			st.Stop()
 		}
+		sched.Stop()
 		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
@@ -129,6 +135,7 @@ func main() {
 	if st != nil {
 		st.Stop()
 	}
+	sched.Stop()
 	hk.Stop()
 	rssSvc.Stop()
 	eng.Close()

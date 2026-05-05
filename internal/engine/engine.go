@@ -746,3 +746,22 @@ return nil
 }
 return e.ipf.LoadFile(path)
 }
+
+// SetAltSpeed switches between the normal and alt speed profiles. It mutates
+// the live rate limiters and the config's UseAlt flag (so the status bar and
+// any subsequent reload observe the change).
+func (e *Engine) SetAltSpeed(on bool) {
+cur := e.cfg.Get()
+if cur.Speed.UseAlt == on {
+return
+}
+next := *cur
+next.Speed = cur.Speed
+next.Speed.UseAlt = on
+e.cfg.Replace(&next)
+dl, ul := next.Speed.GlobalDLBps, next.Speed.GlobalULBps
+if on {
+dl, ul = next.Speed.AltDLBps, next.Speed.AltULBps
+}
+e.SetGlobalLimits(dl, ul)
+}

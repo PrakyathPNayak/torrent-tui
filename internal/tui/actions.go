@@ -229,3 +229,19 @@ func Run(m *Model) error {
 	_, err := prog.Run()
 	return err
 }
+
+// registerAltSpeedAction wires the alt-speed toggle hotkey. Bound at NewModel.
+func (m *Model) registerAltSpeedAction() {
+	m.reg.Register(action.Action{
+		ID: "speed.alt.toggle", Title: "Toggle alt speed limits",
+		Contexts: []action.Context{action.CtxGlobal}, Keys: []string{"S"},
+		Run: func() (string, error) {
+			cur := m.cfg.Get().Speed.UseAlt
+			m.eng.SetAltSpeed(!cur)
+			if !cur {
+				return "alt speed: ON", nil
+			}
+			return "alt speed: OFF", nil
+		},
+	})
+}
