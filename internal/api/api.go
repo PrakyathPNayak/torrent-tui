@@ -111,6 +111,11 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/resume", s.requireAuth(s.torrentsResume))
 	mux.HandleFunc("/api/v2/torrents/delete", s.requireAuth(s.torrentsDelete))
 	mux.HandleFunc("/api/v2/torrents/recheck", s.requireAuth(s.torrentsRecheck))
+	mux.HandleFunc("/api/v2/torrents/reannounce", s.requireAuth(s.torrentsReannounce))
+	mux.HandleFunc("/api/v2/torrents/setDownloadLimit", s.requireAuth(s.torrentsSetDownloadLimit))
+	mux.HandleFunc("/api/v2/torrents/setUploadLimit", s.requireAuth(s.torrentsSetUploadLimit))
+	mux.HandleFunc("/api/v2/torrents/downloadLimit", s.requireAuth(s.torrentsDownloadLimit))
+	mux.HandleFunc("/api/v2/torrents/uploadLimit", s.requireAuth(s.torrentsUploadLimit))
 	mux.HandleFunc("/api/v2/torrents/add", s.requireAuth(s.torrentsAdd))
 }
 
@@ -495,6 +500,51 @@ func (s *Server) torrentsRecheck(w http.ResponseWriter, r *http.Request) {
 		_ = s.eng.Recheck(h)
 	}
 	_, _ = io.WriteString(w, "Ok.")
+}
+
+func (s *Server) torrentsReannounce(w http.ResponseWriter, r *http.Request) {
+	for h := range splitHashes(r.FormValue("hashes")) {
+		_ = s.eng.Reannounce(h)
+	}
+	_, _ = io.WriteString(w, "Ok.")
+}
+
+func (s *Server) torrentsSetDownloadLimit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.FormValue("limit"))
+	for h := range splitHashes(r.FormValue("hashes")) {
+		_, curUL, _ := s.eng.TorrentLimits(h)
+		_ = s.eng.SetTorrentLimits(h, limit, curUL)
+	}
+	_, _ = io.WriteString(w, "Ok.")
+}
+
+func (s *Server) torrentsSetUploadLimit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.FormValue("limit"))
+	for h := range splitHashes(r.FormValue("hashes")) {
+		curDL, _, _ := s.eng.TorrentLimits(h)
+		_ = s.eng.SetTorrentLimits(h, curDL, limit)
+	}
+	_, _ = io.WriteString(w, "Ok.")
+}
+
+func (s *Server) torrentsDownloadLimit(w http.ResponseWriter, r *http.Request) {
+	out := map[string]int{}
+	for h := range splitHashes(r.FormValue("hashes")) {
+		dl, _, _ := s.eng.TorrentLimits(h)
+		out[h] = dl
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (s *Server) torrentsUploadLimit(w http.ResponseWriter, r *http.Request) {
+	out := map[string]int{}
+	for h := range splitHashes(r.FormValue("hashes")) {
+		_, ul, _ := s.eng.TorrentLimits(h)
+		out[h] = ul
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *Server) torrentsAdd(w http.ResponseWriter, r *http.Request) {
