@@ -143,25 +143,96 @@ func (m *Model) renderDetailFiles(s engine.Snapshot, w, h int) string {
 	if m.fileCursor < 0 {
 		m.fileCursor = 0
 	}
+
+	cursorStyle := lipgloss.NewStyle().Background(m.thm.Accent).Foreground(m.thm.Bg)
+	dirStyle := lipgloss.NewStyle().Foreground(m.thm.Warn).Bold(true)
+	subStyle := lipgloss.NewStyle().Foreground(m.thm.Subtle)
+
 	rows := []string{lipgloss.NewStyle().Bold(true).Render(
 		fmt.Sprintf("  %-48s %10s %6s %s", "Path", "Size", "Done%", "Prio"))}
-	cursorStyle := lipgloss.NewStyle().Background(m.thm.Accent).Foreground(m.thm.Bg)
-	for i, f := range files {
-		pct := 0.0
-		if f.Length > 0 {
-			pct = float64(f.Done) / float64(f.Length) * 100
-		}
-		line := fmt.Sprintf("  %-48s %10s %5.1f%% %s",
-			truncate(f.Path, 48), humanBytes(f.Length), pct, f.Priority)
-		if i == m.fileCursor {
-			line = cursorStyle.Render(">" + line[1:])
-		}
+	for _, line := range buildFileTree(files, m.fileCursor, cursorStyle, dirStyle) {
 		rows = append(rows, line)
 	}
-	rows = append(rows,
-		lipgloss.NewStyle().Foreground(m.thm.Subtle).Render(
-			"j/k move · 0 skip · 1 normal · 2 high · 3 now"))
+	rows = append(rows, subStyle.Render(
+		"j/k move · 0 skip · 1 normal · 2 high · 3 now"))
 	return strings.Join(rows, "\n")
+}
+
+// buildFileTree renders files in directory order with tree-style ASCII guides.
+// fileCursor refers to the index in the original Files() slice; the caller is
+// responsible for clamping it to a valid range.
+func buildFileTree(files []engine.FileDetail, fileCursor int, cursorStyle, dirStyle lipgloss.Style) []string {
+	type node struct {
+		name     string
+		isDir    bool
+		children map[string]*node
+		order    []string
+		fileIdx  int
+		file     *engine.FileDetail
+	}
+	root := &node{isDir: true, children: map[string]*node{}}
+	for i := range files {
+		f := &files[i]
+		parts := strings.Split(f.Path, "/")
+		cur := root
+		for d, p := range parts {
+			child, ok := cur.children[p]
+			if !ok {
+				child = &node{name: p, children: map[string]*node{}}
+				cur.children[p] = child
+				cur.order = append(cur.order, p)
+			}
+			if d == len(parts)-1 {
+				child.isDir = false
+				child.fileIdx = i
+				child.file = f
+			} else {
+				child.isDir = true
+			}
+			cur = child
+		}
+	}
+	var rows []string
+	var walk func(n *node, prefix string, last bool)
+	walk = func(n *node, prefix string, last bool) {
+		if n != root {
+			branch := "├─"
+			if last {
+				branch = "└─"
+			}
+			line := prefix + branch + " "
+			if n.isDir {
+				row := line + dirStyle.Render(n.name+"/")
+				rows = append(rows, "  "+row)
+			} else {
+				f := n.file
+				pct := 0.0
+				if f.Length > 0 {
+					pct = float64(f.Done) / float64(f.Length) * 100
+				}
+				name := truncate(line+n.name, 48)
+				body := fmt.Sprintf("  %-48s %10s %5.1f%% %s",
+					name, humanBytes(f.Length), pct, f.Priority)
+				if n.fileIdx == fileCursor {
+					body = cursorStyle.Render(">" + body[1:])
+				}
+				rows = append(rows, body)
+			}
+		}
+		newPrefix := prefix
+		if n != root {
+			if last {
+				newPrefix += "   "
+			} else {
+				newPrefix += "│  "
+			}
+		}
+		for i, name := range n.order {
+			walk(n.children[name], newPrefix, i == len(n.order)-1)
+		}
+	}
+	walk(root, "", true)
+	return rows
 }
 
 // renderDetailPieces draws a piece bitmap heatmap using Unicode block chars.
