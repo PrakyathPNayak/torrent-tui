@@ -19,11 +19,12 @@ const (
 	detailPeers
 	detailFiles
 	detailPieces
+	detailSpeed
 	detailTabCount
 )
 
 func (d detailTab) String() string {
-	return []string{"Info", "Trackers", "Peers", "Files", "Pieces"}[d]
+	return []string{"Info", "Trackers", "Peers", "Files", "Pieces", "Speed"}[d]
 }
 
 // renderDetail shows the detail pane for the cursor torrent. Returns empty
@@ -54,6 +55,8 @@ func (m *Model) renderDetail(w, h int) string {
 		body = m.renderDetailFiles(s, bodyW, bodyH)
 	case detailPieces:
 		body = m.renderDetailPieces(s, bodyW, bodyH)
+	case detailSpeed:
+		body = m.renderTorrentSpeedPanel(s.InfoHash, bodyW)
 	}
 	return lipgloss.NewStyle().
 		Width(w).Height(h).

@@ -136,6 +136,27 @@ func resampleColumns(in []int64, width int) []int64 {
 	return out
 }
 
+// renderTorrentSpeedPanel renders a per-torrent speed graph using
+// Engine.TorrentHistory; falls back to an empty placeholder if no history.
+func (m *Model) renderTorrentSpeedPanel(infohash string, width int) string {
+	hist, err := m.eng.TorrentHistory(infohash)
+	if err != nil || len(hist) == 0 {
+		return lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("(no speed history yet)")
+	}
+	dl := make([]int64, len(hist))
+	ul := make([]int64, len(hist))
+	for i, h := range hist {
+		dl[i] = h.DL
+		ul[i] = h.UL
+	}
+	graph := renderBrailleSparkline(width, dl, ul, m.thm.Accent, m.thm.Warn)
+	last := hist[len(hist)-1]
+	label := lipgloss.NewStyle().Foreground(m.thm.Subtle).Render(
+		"⇣ " + lipgloss.NewStyle().Foreground(m.thm.Accent).Render(humanBytes(last.DL)+"/s") +
+			"   ⇡ " + lipgloss.NewStyle().Foreground(m.thm.Warn).Render(humanBytes(last.UL)+"/s"))
+	return graph + "\n" + label
+}
+
 // renderSpeedPanel renders a 4-row Braille graph for the global engine
 // history, with a label below.
 func (m *Model) renderSpeedPanel(width int) string {
