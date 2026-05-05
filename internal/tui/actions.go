@@ -324,6 +324,18 @@ func (m *Model) registerAltSpeedAction() {
 		})
 	}
 	m.reg.Register(action.Action{
+		ID: "stats.export.csv", Title: "Export speed history (CSV)",
+		Help:     "Writes global speed history to ~/.cache/torrent-tui/speed-history-*.csv",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			path, err := exportSpeedHistoryCSV(m.eng.GlobalHistory())
+			if err != nil {
+				return "", err
+			}
+			return "exported: " + path, nil
+		},
+	})
+	m.reg.Register(action.Action{
 		ID: "torrent.category.set", Title: "Set category (cursor/selected)",
 		Help:     "Prompts for a category and applies to the current cursor row or all selected torrents.",
 		Contexts: []action.Context{action.CtxGlobal},
