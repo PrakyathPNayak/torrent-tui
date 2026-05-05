@@ -17,6 +17,7 @@ import (
 	"torrent-tui/internal/qbtimport"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/scheduler"
+	"torrent-tui/internal/seedlimits"
 	"torrent-tui/internal/stats"
 	"torrent-tui/internal/tracker"
 	"torrent-tui/internal/tui"
@@ -157,6 +158,10 @@ func main() {
 	sched := scheduler.New(mgr, eng)
 	sched.Start(ctx)
 	shutdownFns = append(shutdownFns, sched.Stop)
+
+	sl := seedlimits.New(mgr, eng)
+	sl.Start(ctx)
+	shutdownFns = append(shutdownFns, sl.Stop)
 
 	if cfg.Network.KillSwitch {
 		ks := killswitch.New(eng, cfg.Network.KillSwitchIface)
