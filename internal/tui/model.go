@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -295,15 +296,57 @@ func (m *Model) renderSidebar(h int) string {
 		w = 14
 	}
 	title := lipgloss.NewStyle().Bold(true).Foreground(m.thm.Accent).Render("Filter")
+	statusCounts := map[string]int{}
+	catCounts := map[string]int{}
+	tagCounts := map[string]int{}
+	for _, s := range m.snapshots {
+		statusCounts[string(s.State)]++
+		if s.Category != "" {
+			catCounts[s.Category]++
+		}
+		for _, t := range s.Tags {
+			if t != "" {
+				tagCounts[t]++
+			}
+		}
+	}
+	label := func(name string, n int) string {
+		if n > 0 {
+			return fmt.Sprintf("%s (%d)", name, n)
+		}
+		return name
+	}
 	items := []string{
 		title,
-		m.sidebarItem("All", m.sidebar.Kind == "all" || m.sidebar.Kind == ""),
-		m.sidebarItem("Downloading", m.sidebar.Kind == "status" && m.sidebar.Value == "downloading"),
-		m.sidebarItem("Seeding", m.sidebar.Kind == "status" && m.sidebar.Value == "seeding"),
-		m.sidebarItem("Paused", m.sidebar.Kind == "status" && m.sidebar.Value == "paused"),
-		m.sidebarItem("Errored", m.sidebar.Kind == "status" && m.sidebar.Value == "errored"),
-		m.sidebarItem("Stalled", m.sidebar.Kind == "status" && m.sidebar.Value == "stalled"),
-		m.sidebarItem("Completed", m.sidebar.Kind == "status" && m.sidebar.Value == "completed"),
+		m.sidebarItem(label("All", len(m.snapshots)), m.sidebar.Kind == "all" || m.sidebar.Kind == ""),
+		m.sidebarItem(label("Downloading", statusCounts["downloading"]), m.sidebar.Kind == "status" && m.sidebar.Value == "downloading"),
+		m.sidebarItem(label("Seeding", statusCounts["seeding"]), m.sidebar.Kind == "status" && m.sidebar.Value == "seeding"),
+		m.sidebarItem(label("Paused", statusCounts["paused"]), m.sidebar.Kind == "status" && m.sidebar.Value == "paused"),
+		m.sidebarItem(label("Errored", statusCounts["errored"]), m.sidebar.Kind == "status" && m.sidebar.Value == "errored"),
+		m.sidebarItem(label("Stalled", statusCounts["stalled"]), m.sidebar.Kind == "status" && m.sidebar.Value == "stalled"),
+		m.sidebarItem(label("Completed", statusCounts["completed"]), m.sidebar.Kind == "status" && m.sidebar.Value == "completed"),
+	}
+	if len(catCounts) > 0 {
+		items = append(items, lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("Categories"))
+		cats := make([]string, 0, len(catCounts))
+		for k := range catCounts {
+			cats = append(cats, k)
+		}
+		sort.Strings(cats)
+		for _, c := range cats {
+			items = append(items, m.sidebarItem(label(c, catCounts[c]), m.sidebar.Kind == "category" && m.sidebar.Value == c))
+		}
+	}
+	if len(tagCounts) > 0 {
+		items = append(items, lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("Tags"))
+		tags := make([]string, 0, len(tagCounts))
+		for k := range tagCounts {
+			tags = append(tags, k)
+		}
+		sort.Strings(tags)
+		for _, t := range tags {
+			items = append(items, m.sidebarItem(label(t, tagCounts[t]), m.sidebar.Kind == "tag" && m.sidebar.Value == t))
+		}
 	}
 	body := strings.Join(items, "\n")
 	return lipgloss.NewStyle().
