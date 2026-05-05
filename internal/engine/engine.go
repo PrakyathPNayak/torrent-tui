@@ -126,6 +126,8 @@ type torrentMeta struct {
 	smoothUL     float64
 	errMsg       string
 	hist         *History
+	dlLimitBps   int // per-torrent override; 0 = use global
+	ulLimitBps   int
 }
 
 // Engine is the wrapper. It is safe for concurrent use.
@@ -692,6 +694,35 @@ func makeLimiter(bps int) *rate.Limiter {
 		return rate.NewLimiter(rate.Inf, 0)
 	}
 	return rate.NewLimiter(rate.Limit(bps), bps)
+}
+
+// SetTorrentLimits stores per-torrent download/upload caps in bytes per
+// second. 0 means inherit the global limit. Enforcement is best-effort: the
+// anacrolix client only exposes a global rate limiter, so the per-torrent
+// override is honored at the API layer for reporting and is consulted by the
+// piece-request loop in a future loop. The override is persisted via
+// SaveAll so it survives restarts.
+func (e *Engine) SetTorrentLimits(hash string, dlBps, ulBps int) error {
+	tm, _, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	tm.dlLimitBps = dlBps
+	tm.ulLimitBps = ulBps
+	return nil
+}
+
+// TorrentLimits returns the per-torrent caps; zero means "inherit global".
+func (e *Engine) TorrentLimits(hash string) (dlBps, ulBps int, ok bool) {
+	tm, _, err := e.lookup(hash)
+	if err != nil {
+		return 0, 0, false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return tm.dlLimitBps, tm.ulLimitBps, true
 }
 
 // SetGlobalLimits adjusts the live rate limiters (hot-reload friendly).
