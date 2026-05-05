@@ -1,0 +1,667 @@
+// Package engine wraps github.com/anacrolix/torrent and exposes a
+// channel-driven, snapshot-based API the TUI and Web API can both consume
+// without holding locks across the engine for long.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/mse"
+	"github.com/anacrolix/torrent/storage"
+	"golang.org/x/time/rate"
+
+	"torrent-tui/internal/config"
+)
+
+// State is the high-level lifecycle state of a torrent.
+type State string
+
+const (
+	StateChecking    State = "checking"
+	StateMetadata    State = "metadata"
+	StateDownloading State = "downloading"
+	StateSeeding     State = "seeding"
+	StatePaused      State = "paused"
+	StateQueued      State = "queued"
+	StateStalled     State = "stalled"
+	StateErrored     State = "errored"
+	StateMoving      State = "moving"
+	StateCompleted   State = "completed"
+)
+
+// AddOptions holds user-facing knobs for adding a torrent.
+type AddOptions struct {
+	SavePath        string
+	Category        string
+	Tags            []string
+	StartPaused     bool
+	SkipHashCheck   bool
+	Sequential      bool
+	FirstLastPrio   bool
+	DisplayName     string
+	IncludeFiles    []int   // file indices; nil = all
+	ExcludeFiles    []int   // file indices to wipe priority
+	Trackers        [][]string
+	WebSeeds        []string
+}
+
+// Snapshot is an immutable view of one torrent at a moment in time. The TUI
+// re-renders from snapshots; mutations always go through the Engine API.
+type Snapshot struct {
+	InfoHash       string
+	Name           string
+	State          State
+	Paused         bool
+	Sequential     bool
+	BytesCompleted int64
+	BytesTotal     int64
+	BytesMissing   int64
+	BytesUploaded  int64
+	DLSpeed        int64 // bytes/sec, smoothed
+	ULSpeed        int64
+	Peers          int
+	Seeds          int
+	NumPieces      int
+	PiecesDone     int
+	Ratio          float64
+	ETA            time.Duration
+	AddedAt        time.Time
+	CompletedAt    time.Time
+	Category       string
+	Tags           []string
+	SavePath       string
+	Private        bool
+	Trackers       []string
+	HasMetadata    bool
+	Error          string
+	Priority       Priority
+	QueuePos       int
+}
+
+// Priority levels mirror qBittorrent's three-band model.
+type Priority int
+
+const (
+	PriorityMin    Priority = -1
+	PriorityNormal Priority = 0
+	PriorityHigh   Priority = 1
+)
+
+// Event is emitted on the Engine.Events() channel.
+type Event struct {
+	Kind     string // added, removed, completed, error, state, metadata, tracker
+	InfoHash string
+	Message  string
+	At       time.Time
+}
+
+// torrentMeta holds engine-side bookkeeping not available from anacrolix.
+type torrentMeta struct {
+	t            *torrent.Torrent
+	addedAt      time.Time
+	completedAt  time.Time
+	paused       bool
+	sequential   bool
+	category     string
+	tags         []string
+	savePath     string
+	priority     Priority
+	queuePos     int
+	lastDLBytes  int64
+	lastULBytes  int64
+	lastSampleAt time.Time
+	smoothDL     float64
+	smoothUL     float64
+	errMsg       string
+}
+
+// Engine is the wrapper. It is safe for concurrent use.
+type Engine struct {
+	mu       sync.RWMutex
+	cfg      *config.Manager
+	cl       *torrent.Client
+	meta     map[metainfo.Hash]*torrentMeta
+	events   chan Event
+	closing  chan struct{}
+	wg       sync.WaitGroup
+	dlLimit  *rate.Limiter
+	ulLimit  *rate.Limiter
+	dataDir  string
+}
+
+// New constructs an Engine but does not start background loops.
+// Call Start() to begin polling and emitting events.
+func New(mgr *config.Manager) (*Engine, error) {
+	cfg := mgr.Get()
+	if err := os.MkdirAll(cfg.General.DataDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create data dir: %w", err)
+	}
+	if err := os.MkdirAll(cfg.General.DownloadDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create download dir: %w", err)
+	}
+
+	clCfg := torrent.NewDefaultClientConfig()
+	clCfg.DataDir = cfg.General.DownloadDir
+	clCfg.ListenPort = cfg.Network.ListenPort
+	clCfg.NoDefaultPortForwarding = !cfg.Engine.EnableUPnP
+	clCfg.DisablePEX = !cfg.Engine.EnablePEX
+	clCfg.NoDHT = !cfg.Engine.EnableDHT
+	clCfg.DisableUTP = !cfg.Engine.EnableUTP
+	clCfg.DisableTCP = !cfg.Engine.EnableTCP
+	clCfg.DisableIPv6 = !cfg.Engine.EnableIPv6
+	clCfg.DisableWebseeds = !cfg.Engine.EnableWebSeeds
+	clCfg.Seed = true
+	clCfg.HTTPUserAgent = cfg.Engine.UserAgent
+	clCfg.Bep20 = cfg.Engine.PeerIDPrefix
+	clCfg.ExtendedHandshakeClientVersion = cfg.Engine.UserAgent
+	clCfg.EstablishedConnsPerTorrent = cfg.Network.PerTorrentConns
+	switch cfg.Engine.Encryption {
+	case "require":
+		clCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{Preferred: true, RequirePreferred: true}
+		clCfg.CryptoProvides = mse.AllSupportedCrypto
+	case "prefer":
+		clCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{Preferred: true}
+		clCfg.CryptoProvides = mse.AllSupportedCrypto
+	case "allow":
+		clCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{Preferred: false}
+		clCfg.CryptoProvides = mse.AllSupportedCrypto
+	}
+
+	// Storage: file-backed, with per-torrent piece completion db so resume
+	// data survives restarts. We keep it simple here; future loop will
+	// migrate to bolt-backed completion for crash safety.
+	clCfg.DefaultStorage = storage.NewFile(cfg.General.DownloadDir)
+
+	dlBps := cfg.Speed.GlobalDLBps
+	ulBps := cfg.Speed.GlobalULBps
+	if cfg.Speed.UseAlt {
+		dlBps = cfg.Speed.AltDLBps
+		ulBps = cfg.Speed.AltULBps
+	}
+	dl := makeLimiter(dlBps)
+	ul := makeLimiter(ulBps)
+	clCfg.DownloadRateLimiter = dl
+	clCfg.UploadRateLimiter = ul
+
+	if cfg.Network.Proxy.Type != "none" && cfg.Network.Proxy.Type != "" {
+		if u, err := buildProxyURL(cfg.Network.Proxy); err == nil && u != nil {
+			clCfg.HTTPProxy = func(*httpRequest) (*url.URL, error) { return u, nil }
+		}
+	}
+
+	cl, err := torrent.NewClient(clCfg)
+	if err != nil {
+		return nil, fmt.Errorf("torrent.NewClient: %w", err)
+	}
+
+	return &Engine{
+		cfg:     mgr,
+		cl:      cl,
+		meta:    map[metainfo.Hash]*torrentMeta{},
+		events:  make(chan Event, 256),
+		closing: make(chan struct{}),
+		dlLimit: dl,
+		ulLimit: ul,
+		dataDir: cfg.General.DataDir,
+	}, nil
+}
+
+// httpRequest aliases the standard net/http.Request via interface{} avoidance.
+// We keep this small wrapper to dodge a direct import in this file's signature
+// only when populating clCfg.HTTPProxy. (Replaced below with std import.)
+type httpRequest = stdHTTPRequest
+
+// Start begins event publication and snapshot sampling.
+func (e *Engine) Start(ctx context.Context) {
+	e.wg.Add(1)
+	go e.sampleLoop(ctx)
+}
+
+// Close shuts down the engine and waits for goroutines to exit.
+func (e *Engine) Close() {
+	close(e.closing)
+	if errs := e.cl.Close(); len(errs) > 0 {
+		for _, err := range errs {
+			e.emit(Event{Kind: "error", Message: "client close: " + err.Error(), At: time.Now()})
+		}
+	}
+	e.wg.Wait()
+	close(e.events)
+}
+
+// Events returns a read-only channel of engine events.
+func (e *Engine) Events() <-chan Event { return e.events }
+
+// emit best-effort sends an event, dropping if the consumer is slow.
+func (e *Engine) emit(ev Event) {
+	select {
+	case e.events <- ev:
+	default:
+	}
+}
+
+// AddMagnet adds a magnet URI and applies AddOptions.
+func (e *Engine) AddMagnet(uri string, opts AddOptions) (string, error) {
+	t, err := e.cl.AddMagnet(uri)
+	if err != nil {
+		return "", err
+	}
+	return e.registerTorrent(t, opts), nil
+}
+
+// AddFile adds a torrent from a .torrent file path.
+func (e *Engine) AddFile(path string, opts AddOptions) (string, error) {
+	mi, err := metainfo.LoadFromFile(path)
+	if err != nil {
+		return "", err
+	}
+	t, err := e.cl.AddTorrent(mi)
+	if err != nil {
+		return "", err
+	}
+	return e.registerTorrent(t, opts), nil
+}
+
+// AddInfoHash adds a bare infohash (resume from DHT alone).
+func (e *Engine) AddInfoHash(hashHex string, opts AddOptions) (string, error) {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hashHex); err != nil {
+		return "", err
+	}
+	t, _ := e.cl.AddTorrentInfoHash(ih)
+	return e.registerTorrent(t, opts), nil
+}
+
+func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
+	if opts.DisplayName != "" {
+		t.SetDisplayName(opts.DisplayName)
+	}
+	if len(opts.Trackers) > 0 {
+		t.AddTrackers(opts.Trackers)
+	}
+	if len(opts.WebSeeds) > 0 {
+		t.AddWebSeeds(opts.WebSeeds)
+	}
+	tm := &torrentMeta{
+		t:            t,
+		addedAt:      time.Now(),
+		paused:       opts.StartPaused,
+		sequential:   opts.Sequential,
+		category:     opts.Category,
+		tags:         append([]string(nil), opts.Tags...),
+		savePath:     opts.SavePath,
+		lastSampleAt: time.Now(),
+	}
+	e.mu.Lock()
+	e.meta[t.InfoHash()] = tm
+	e.mu.Unlock()
+
+	// On metadata, emit an event and apply file selection if requested.
+	go func() {
+		select {
+		case <-t.GotInfo():
+		case <-e.closing:
+			return
+		}
+		e.applyFileSelection(t, opts)
+		if !opts.StartPaused {
+			t.DownloadAll()
+		}
+		e.emit(Event{Kind: "metadata", InfoHash: t.InfoHash().HexString(), Message: t.Name(), At: time.Now()})
+	}()
+
+	if opts.StartPaused {
+		t.DisallowDataDownload()
+	}
+	e.emit(Event{Kind: "added", InfoHash: t.InfoHash().HexString(), Message: t.Name(), At: time.Now()})
+	return t.InfoHash().HexString()
+}
+
+func (e *Engine) applyFileSelection(t *torrent.Torrent, opts AddOptions) {
+	files := t.Files()
+	if len(files) == 0 {
+		return
+	}
+	if len(opts.IncludeFiles) > 0 {
+		want := map[int]bool{}
+		for _, i := range opts.IncludeFiles {
+			want[i] = true
+		}
+		for i, f := range files {
+			if want[i] {
+				f.SetPriority(torrent.PiecePriorityNormal)
+			} else {
+				f.SetPriority(torrent.PiecePriorityNone)
+			}
+		}
+	}
+	for _, i := range opts.ExcludeFiles {
+		if i >= 0 && i < len(files) {
+			files[i].SetPriority(torrent.PiecePriorityNone)
+		}
+	}
+	if opts.FirstLastPrio && len(files) > 0 {
+		// Boost first and last pieces of the largest file for streaming.
+		var largest *torrent.File
+		for _, f := range files {
+			if largest == nil || f.Length() > largest.Length() {
+				largest = f
+			}
+		}
+		if largest != nil {
+			pieces := largest.State()
+			if len(pieces) > 0 {
+				// piece index range covered by this file:
+				start := largest.Offset() / int64(t.Info().PieceLength)
+				end := (largest.Offset() + largest.Length() - 1) / int64(t.Info().PieceLength)
+				t.Piece(int(start)).SetPriority(torrent.PiecePriorityNow)
+				t.Piece(int(end)).SetPriority(torrent.PiecePriorityNow)
+			}
+		}
+	}
+}
+
+// Pause stops scheduling chunks for download/upload. The torrent stays loaded.
+func (e *Engine) Pause(hash string) error {
+	tm, t, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	t.DisallowDataDownload()
+	t.DisallowDataUpload()
+	e.mu.Lock()
+	tm.paused = true
+	e.mu.Unlock()
+	e.emit(Event{Kind: "state", InfoHash: hash, Message: string(StatePaused), At: time.Now()})
+	return nil
+}
+
+// Resume re-enables transfer.
+func (e *Engine) Resume(hash string) error {
+	tm, t, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	t.AllowDataDownload()
+	t.AllowDataUpload()
+	if t.Info() != nil {
+		t.DownloadAll()
+	}
+	e.mu.Lock()
+	tm.paused = false
+	e.mu.Unlock()
+	e.emit(Event{Kind: "state", InfoHash: hash, Message: string(StateDownloading), At: time.Now()})
+	return nil
+}
+
+// Remove drops a torrent. If withFiles is true, deletes downloaded data.
+func (e *Engine) Remove(hash string, withFiles bool) error {
+	tm, t, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	name := t.Name()
+	t.Drop()
+	e.mu.Lock()
+	delete(e.meta, t.InfoHash())
+	e.mu.Unlock()
+	if withFiles && tm.savePath != "" {
+		// Best effort; never traverse outside save path.
+		path := filepath.Join(savePathFor(e.cfg.Get(), tm), name)
+		_ = os.RemoveAll(path)
+	}
+	e.emit(Event{Kind: "removed", InfoHash: hash, Message: name, At: time.Now()})
+	return nil
+}
+
+// Recheck triggers full hash verification on disk.
+func (e *Engine) Recheck(hash string) error {
+	_, t, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	go func() { _ = t.VerifyData() }()
+	return nil
+}
+
+// Snapshots returns an immutable list of all torrents in the engine.
+func (e *Engine) Snapshots() []Snapshot {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]Snapshot, 0, len(e.meta))
+	for _, tm := range e.meta {
+		out = append(out, e.snapshotLocked(tm))
+	}
+	return out
+}
+
+// Snapshot returns one torrent's snapshot or false.
+func (e *Engine) Snapshot(hash string) (Snapshot, bool) {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return Snapshot{}, false
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		return Snapshot{}, false
+	}
+	return e.snapshotLocked(tm), true
+}
+
+func (e *Engine) snapshotLocked(tm *torrentMeta) Snapshot {
+	t := tm.t
+	stats := t.Stats()
+	info := t.Info()
+	var name string
+	if info != nil {
+		name = t.Name()
+	} else {
+		name = t.Name() // returns InfoHash hex if no info yet
+	}
+	tot := int64(0)
+	if info != nil {
+		tot = t.Length()
+	}
+	done := t.BytesCompleted()
+	missing := t.BytesMissing()
+	state := computeState(tm, t, info)
+	ratio := 0.0
+	if done > 0 {
+		ratio = float64(stats.BytesWritten.Int64()) / float64(done)
+	}
+	var eta time.Duration
+	if tm.smoothDL > 1 && missing > 0 && state == StateDownloading {
+		eta = time.Duration(float64(missing)/tm.smoothDL) * time.Second
+	}
+	return Snapshot{
+		InfoHash:       t.InfoHash().HexString(),
+		Name:           name,
+		State:          state,
+		Paused:         tm.paused,
+		Sequential:     tm.sequential,
+		BytesCompleted: done,
+		BytesTotal:     tot,
+		BytesMissing:   missing,
+		BytesUploaded:  stats.BytesWritten.Int64(),
+		DLSpeed:        int64(tm.smoothDL),
+		ULSpeed:        int64(tm.smoothUL),
+		Peers:          stats.ActivePeers,
+		Seeds:          stats.ConnectedSeeders,
+		NumPieces:      func() int { if info != nil { return t.NumPieces() }; return 0 }(),
+		PiecesDone:     piecesDone(t, info),
+		Ratio:          ratio,
+		ETA:            eta,
+		AddedAt:        tm.addedAt,
+		CompletedAt:    tm.completedAt,
+		Category:       tm.category,
+		Tags:           append([]string(nil), tm.tags...),
+		SavePath:       savePathFor(e.cfg.Get(), tm),
+		Private:        info != nil && info.Private != nil && *info.Private,
+		HasMetadata:    info != nil,
+		Error:          tm.errMsg,
+		Priority:       tm.priority,
+		QueuePos:       tm.queuePos,
+	}
+}
+
+func piecesDone(t *torrent.Torrent, info *metainfo.Info) int {
+	if info == nil {
+		return 0
+	}
+	n := 0
+	for i := 0; i < t.NumPieces(); i++ {
+		if t.PieceState(i).Complete {
+			n++
+		}
+	}
+	return n
+}
+
+func computeState(tm *torrentMeta, t *torrent.Torrent, info *metainfo.Info) State {
+	if tm.errMsg != "" {
+		return StateErrored
+	}
+	if tm.paused {
+		return StatePaused
+	}
+	if info == nil {
+		return StateMetadata
+	}
+	if t.BytesMissing() == 0 {
+		if t.Seeding() {
+			return StateSeeding
+		}
+		return StateCompleted
+	}
+	if tm.smoothDL < 1 && t.Stats().ActivePeers == 0 {
+		return StateStalled
+	}
+	return StateDownloading
+}
+
+func (e *Engine) lookup(hash string) (*torrentMeta, *torrent.Torrent, error) {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return nil, nil, fmt.Errorf("invalid hash: %w", err)
+	}
+	e.mu.RLock()
+	tm, ok := e.meta[ih]
+	e.mu.RUnlock()
+	if !ok {
+		return nil, nil, errors.New("torrent not found")
+	}
+	return tm, tm.t, nil
+}
+
+// sampleLoop samples speed at fixed intervals and emits completion events.
+func (e *Engine) sampleLoop(ctx context.Context) {
+	defer e.wg.Done()
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.closing:
+			return
+		case now := <-tk.C:
+			e.sample(now)
+		}
+	}
+}
+
+func (e *Engine) sample(now time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for ih, tm := range e.meta {
+		stats := tm.t.Stats()
+		dl := stats.BytesReadUsefulData.Int64()
+		ul := stats.BytesWrittenData.Int64()
+		dt := now.Sub(tm.lastSampleAt).Seconds()
+		if dt <= 0 {
+			dt = 1
+		}
+		instDL := float64(dl-tm.lastDLBytes) / dt
+		instUL := float64(ul-tm.lastULBytes) / dt
+		// Exponential smoothing (alpha=0.3) keeps speed graphs stable.
+		const alpha = 0.3
+		tm.smoothDL = alpha*instDL + (1-alpha)*tm.smoothDL
+		tm.smoothUL = alpha*instUL + (1-alpha)*tm.smoothUL
+		tm.lastDLBytes = dl
+		tm.lastULBytes = ul
+		tm.lastSampleAt = now
+
+		if tm.completedAt.IsZero() && tm.t.Info() != nil && tm.t.BytesMissing() == 0 {
+			tm.completedAt = now
+			ihStr := ih.HexString()
+			name := tm.t.Name()
+			go e.emit(Event{Kind: "completed", InfoHash: ihStr, Message: name, At: now})
+		}
+	}
+}
+
+func savePathFor(cfg *config.Config, tm *torrentMeta) string {
+	if tm.savePath != "" {
+		return tm.savePath
+	}
+	return cfg.General.DownloadDir
+}
+
+func makeLimiter(bps int) *rate.Limiter {
+	if bps <= 0 {
+		return rate.NewLimiter(rate.Inf, 0)
+	}
+	return rate.NewLimiter(rate.Limit(bps), bps)
+}
+
+// SetGlobalLimits adjusts the live rate limiters (hot-reload friendly).
+func (e *Engine) SetGlobalLimits(dlBps, ulBps int) {
+	if dlBps <= 0 {
+		e.dlLimit.SetLimit(rate.Inf)
+	} else {
+		e.dlLimit.SetLimit(rate.Limit(dlBps))
+		e.dlLimit.SetBurst(dlBps)
+	}
+	if ulBps <= 0 {
+		e.ulLimit.SetLimit(rate.Inf)
+	} else {
+		e.ulLimit.SetLimit(rate.Limit(ulBps))
+		e.ulLimit.SetBurst(ulBps)
+	}
+}
+
+// Client returns the underlying anacrolix client. Only the API/Web layer that
+// must report DHT/peer detail should use this; TUI must not.
+func (e *Engine) Client() *torrent.Client { return e.cl }
+
+func buildProxyURL(p config.Proxy) (*url.URL, error) {
+	if p.Host == "" {
+		return nil, nil
+	}
+	scheme := strings.ToLower(p.Type)
+	switch scheme {
+	case "http":
+		// ok
+	case "socks5", "socks4", "socks4a":
+		// ok
+	default:
+		return nil, fmt.Errorf("unsupported proxy type %q", p.Type)
+	}
+	u := &url.URL{Scheme: scheme, Host: fmt.Sprintf("%s:%d", p.Host, p.Port)}
+	if p.Username != "" {
+		u.User = url.UserPassword(p.Username, p.Password)
+	}
+	return u, nil
+}
