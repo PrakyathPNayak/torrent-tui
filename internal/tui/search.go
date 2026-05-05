@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"torrent-tui/internal/config"
+	"torrent-tui/internal/plugins"
 	"torrent-tui/internal/search"
 	"torrent-tui/internal/tui/action"
 )
@@ -47,6 +48,13 @@ func newSearchEngine(cfg *config.Config) *search.Engine {
 			name = ix.URL
 		}
 		se.Register(&search.Torznab{IndexerName: name, BaseURL: ix.URL, APIKey: ix.APIKey})
+	}
+	if dir := cfg.Search.PluginsDir; dir != "" {
+		if plugs, err := plugins.LoadDir(dir); err == nil {
+			for _, p := range plugs {
+				se.Register(p)
+			}
+		}
 	}
 	return se
 }
