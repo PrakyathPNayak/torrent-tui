@@ -18,6 +18,8 @@ const (
 	promptAddHash
 	promptRename
 	promptSearch
+	promptSetCategory
+	promptSetTags
 )
 
 // prompt is a single-line modal text prompt. We keep it minimal — multi-field
@@ -101,6 +103,29 @@ func (m *Model) handlePromptSubmit(kind promptKind, val, target string) tea.Cmd 
 		return statusCmd(statusMsg{text: "rename: not yet implemented", err: false})
 	case promptSearch:
 		return m.startSearch(val)
+	case promptSetCategory:
+		msg, err := m.applyToCursorOrSelected(func(h string) error {
+			return m.eng.SetCategory(h, val)
+		}, "category set on %d torrents")
+		if err != nil {
+			return statusCmd(statusMsg{text: "set category: " + err.Error(), err: true})
+		}
+		return statusCmd(statusMsg{text: msg, err: false})
+	case promptSetTags:
+		tags := []string{}
+		for _, t := range strings.Split(val, ",") {
+			t = strings.TrimSpace(t)
+			if t != "" {
+				tags = append(tags, t)
+			}
+		}
+		msg, err := m.applyToCursorOrSelected(func(h string) error {
+			return m.eng.SetTags(h, tags)
+		}, "tags set on %d torrents")
+		if err != nil {
+			return statusCmd(statusMsg{text: "set tags: " + err.Error(), err: true})
+		}
+		return statusCmd(statusMsg{text: msg, err: false})
 	}
 	return nil
 }

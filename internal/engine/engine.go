@@ -889,6 +889,41 @@ dl, ul = next.Speed.AltDLBps, next.Speed.AltULBps
 e.SetGlobalLimits(dl, ul)
 }
 
+// SetCategory updates the category for a torrent. Returns ErrNotFound if no
+// such torrent. Persists via the next snapshot/save cycle.
+func (e *Engine) SetCategory(hash, cat string) error {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		return errors.New("torrent not found")
+	}
+	tm.category = cat
+	return nil
+}
+
+// SetTags replaces the tag set for a torrent.
+func (e *Engine) SetTags(hash string, tags []string) error {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		return errors.New("torrent not found")
+	}
+	cp := make([]string, len(tags))
+	copy(cp, tags)
+	tm.tags = cp
+	return nil
+}
+
 // AltSpeedActive returns whether the alternate speed profile is currently engaged.
 func (e *Engine) AltSpeedActive() bool { return e.cfg.Get().Speed.UseAlt }
 

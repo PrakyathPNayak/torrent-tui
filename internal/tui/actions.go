@@ -324,6 +324,24 @@ func (m *Model) registerAltSpeedAction() {
 		})
 	}
 	m.reg.Register(action.Action{
+		ID: "torrent.category.set", Title: "Set category (cursor/selected)",
+		Help:     "Prompts for a category and applies to the current cursor row or all selected torrents.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			m.prompt = newPrompt(promptSetCategory, "Set category", "movies/hd")
+			return "", nil
+		},
+	})
+	m.reg.Register(action.Action{
+		ID: "torrent.tags.set", Title: "Set tags (cursor/selected)",
+		Help:     "Comma-separated tags; replaces existing tag set.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			m.prompt = newPrompt(promptSetTags, "Set tags (comma separated)", "1080p,bluray,x265")
+			return "", nil
+		},
+	})
+	m.reg.Register(action.Action{
 		ID: "net.anonymous.toggle", Title: "Toggle anonymous mode",
 		Help:     "Blanks user-agent and randomizes peer ID prefix; takes effect after restart.",
 		Contexts: []action.Context{action.CtxGlobal},
