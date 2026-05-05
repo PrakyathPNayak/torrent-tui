@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"torrent-tui/internal/seedlimits"
 	"torrent-tui/internal/watcher"
 	"torrent-tui/internal/stats"
+	"torrent-tui/internal/torrentmaker"
 	"torrent-tui/internal/tracker"
 	"torrent-tui/internal/tui"
 	"torrent-tui/internal/uilock"
@@ -35,11 +37,35 @@ func main() {
 		headless  = flag.Bool("headless", false, "run engine only, no TUI (for daemon/Web API mode)")
 		importQbt = flag.String("import-qbt", "", "import qBittorrent.ini and write to -config, then exit")
 		setLock   = flag.Bool("set-ui-lock", false, "prompt for a UI-lock password, write its hash to -config, then exit")
+		makeSrc   = flag.String("make-torrent", "", "build a .torrent from this path; use -out to set output (then exit)")
+		makeOut   = flag.String("out", "", "output .torrent path for -make-torrent")
+		makeTrack = flag.String("tracker", "", "comma-separated tracker URLs for -make-torrent")
+		makePriv  = flag.Bool("private", false, "set private flag on -make-torrent")
+		makeComm  = flag.String("comment", "", "comment field for -make-torrent")
 	)
 	flag.Parse()
 
 	if *version {
 		fmt.Println("torrent-tui 0.1.0")
+		return
+	}
+	if *makeSrc != "" {
+		var tiers [][]string
+		for _, t := range strings.Split(*makeTrack, ",") {
+			t = strings.TrimSpace(t)
+			if t != "" {
+				tiers = append(tiers, []string{t})
+			}
+		}
+		hash, err := torrentmaker.Build(torrentmaker.Options{
+			Path: *makeSrc, OutputPath: *makeOut, Trackers: tiers,
+			Comment: *makeComm, Private: *makePriv, CreatedBy: "torrent-tui",
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "make-torrent:", err)
+			os.Exit(1)
+		}
+		fmt.Println(hash)
 		return
 	}
 	if *setLock {
