@@ -21,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"torrent-tui/internal/config"
+	"torrent-tui/internal/ipfilter"
 	tstorage "torrent-tui/internal/storage"
 )
 
@@ -141,6 +142,7 @@ type Engine struct {
 	dataDir string
 	global  *History
 	store   *tstorage.Store
+	ipf     *ipfilter.Filter
 }
 
 // New constructs an Engine but does not start background loops.
@@ -169,6 +171,15 @@ func New(mgr *config.Manager) (*Engine, error) {
 	clCfg.Bep20 = cfg.Engine.PeerIDPrefix
 	clCfg.ExtendedHandshakeClientVersion = cfg.Engine.UserAgent
 	clCfg.EstablishedConnsPerTorrent = cfg.Network.PerTorrentConns
+
+	ipFilter := ipfilter.New()
+	if cfg.Network.IPFilter != "" {
+		if err := ipFilter.LoadFile(cfg.Network.IPFilter); err == nil {
+			clCfg.IPBlocklist = ipFilter
+		}
+	} else {
+		clCfg.IPBlocklist = ipFilter
+	}
 	switch cfg.Engine.Encryption {
 	case "require":
 		clCfg.HeaderObfuscationPolicy = torrent.HeaderObfuscationPolicy{Preferred: true, RequirePreferred: true}
@@ -224,6 +235,7 @@ func New(mgr *config.Manager) (*Engine, error) {
 		dataDir: cfg.General.DataDir,
 		global:  NewHistory(60 * 60),
 		store:   st,
+		ipf:     ipFilter,
 	}, nil
 }
 
@@ -703,4 +715,34 @@ func buildProxyURL(p config.Proxy) (*url.URL, error) {
 		u.User = url.UserPassword(p.Username, p.Password)
 	}
 	return u, nil
+}
+
+// BanPeer adds a peer IP to the session ban list. Future connections from that
+// IP are rejected by the IP blocklist; existing connections will be torn down
+// by anacrolix on its next reject pass. No-op if the IP filter is disabled.
+func (e *Engine) BanPeer(ip string) {
+if e.ipf != nil {
+e.ipf.Ban(ip)
+}
+}
+
+func (e *Engine) UnbanPeer(ip string) {
+if e.ipf != nil {
+e.ipf.Unban(ip)
+}
+}
+
+func (e *Engine) BannedPeers() []string {
+if e.ipf == nil {
+return nil
+}
+return e.ipf.Bans()
+}
+
+// ReloadIPFilter re-reads the configured filter file. Empty path clears it.
+func (e *Engine) ReloadIPFilter(path string) error {
+if e.ipf == nil {
+return nil
+}
+return e.ipf.LoadFile(path)
 }
