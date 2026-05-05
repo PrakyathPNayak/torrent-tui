@@ -79,6 +79,7 @@ type Network struct {
 	AnonymousMode     bool     `toml:"anonymous_mode"`
 	HTTPSValidate     bool     `toml:"https_validate"`
 	KillSwitch        bool     `toml:"kill_switch"`
+	KillSwitchIface   string   `toml:"kill_switch_interface"` // empty = first non-loopback
 }
 
 type Proxy struct {

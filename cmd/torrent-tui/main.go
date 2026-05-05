@@ -13,6 +13,7 @@ import (
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/hooks"
+	"torrent-tui/internal/killswitch"
 	"torrent-tui/internal/qbtimport"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/scheduler"
@@ -143,6 +144,12 @@ func main() {
 	sched := scheduler.New(mgr, eng)
 	sched.Start(ctx)
 
+	var ks *killswitch.Watcher
+	if cfg.Network.KillSwitch {
+		ks = killswitch.New(eng, cfg.Network.KillSwitchIface)
+		ks.Start(ctx)
+	}
+
 	var trk *tracker.Tracker
 	if cfg.Tracker.Enabled {
 		trk = tracker.New(tracker.Config{
@@ -162,6 +169,9 @@ func main() {
 		if st != nil {
 			st.Stop()
 		}
+		if ks != nil {
+			ks.Stop()
+		}
 		sched.Stop()
 		hk.Stop()
 		rssSvc.Stop()
@@ -179,6 +189,9 @@ func main() {
 		if st != nil {
 			st.Stop()
 		}
+		if ks != nil {
+			ks.Stop()
+		}
 		sched.Stop()
 		hk.Stop()
 		rssSvc.Stop()
@@ -187,6 +200,9 @@ func main() {
 	}
 	if st != nil {
 		st.Stop()
+	}
+	if ks != nil {
+		ks.Stop()
 	}
 	sched.Stop()
 	hk.Stop()
