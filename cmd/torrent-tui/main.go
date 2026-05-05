@@ -1,18 +1,24 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"torrent-tui/internal/config"
+	"torrent-tui/internal/engine"
+	"torrent-tui/internal/tui"
 )
 
 func main() {
 	var (
-		cfgPath = flag.String("config", config.DefaultPath(), "path to config.toml")
-		printCfg = flag.Bool("print-config", false, "print the active config and exit")
+		cfgPath  = flag.String("config", config.DefaultPath(), "path to config.toml")
+		printCfg = flag.Bool("print-config", false, "print active config and exit")
 		version  = flag.Bool("version", false, "print version and exit")
+		headless = flag.Bool("headless", false, "run engine only, no TUI (for daemon/Web API mode)")
 	)
 	flag.Parse()
 
@@ -26,13 +32,41 @@ func main() {
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(1)
 	}
-
 	if *printCfg {
 		_ = config.Save("/dev/stdout", cfg)
 		return
 	}
 
 	mgr := config.NewManager(*cfgPath, cfg)
-	_ = mgr // engine + TUI will consume this in subsequent loops
-	fmt.Fprintf(os.Stderr, "torrent-tui: scaffold only — engine + TUI not yet wired (config loaded from %s)\n", *cfgPath)
+	eng, err := engine.New(mgr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "engine:", err)
+		os.Exit(1)
+	}
+
+	ctx, cancel := signalContext()
+	defer cancel()
+	eng.Start(ctx)
+
+	if *headless {
+		<-ctx.Done()
+		eng.Close()
+		return
+	}
+
+	m := tui.NewModel(mgr, eng)
+	if err := tui.Run(m); err != nil {
+		fmt.Fprintln(os.Stderr, "tui:", err)
+		eng.Close()
+		os.Exit(1)
+	}
+	eng.Close()
+}
+
+func signalContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	go func() { <-c; cancel() }()
+	return ctx, cancel
 }

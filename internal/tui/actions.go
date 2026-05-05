@@ -1,0 +1,204 @@
+package tui
+
+import (
+	"fmt"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"torrent-tui/internal/tui/action"
+)
+
+// registerActions populates the global action registry. Each Run callback is
+// captured against m so subsequent state mutations stay in this model.
+func (m *Model) registerActions() {
+	r := m.reg
+
+	r.Register(action.Action{
+		ID: "ui.quit", Title: "Quit", Help: "Exit torrent-tui",
+		Contexts: []action.Context{action.CtxGlobal}, Keys: []string{"q", "ctrl+c"},
+		Run: func() (string, error) {
+			go func() {
+				// graceful path: the program has no direct hook here, so we
+				// signal via a dedicated quit channel set by Run().
+				if m.quitFn != nil {
+					m.quitFn()
+				}
+			}()
+			return "", nil
+		},
+	})
+
+	r.Register(action.Action{
+		ID: "ui.help", Title: "Toggle help overlay",
+		Contexts: []action.Context{action.CtxGlobal}, Keys: []string{"?"},
+		Run: func() (string, error) { m.showHelp = !m.showHelp; return "", nil },
+	})
+
+	r.Register(action.Action{
+		ID: "ui.palette", Title: "Open command palette",
+		Contexts: []action.Context{action.CtxGlobal}, Keys: []string{":"},
+		Run: func() (string, error) {
+			m.showPalette = true
+			m.paletteInput = ""
+			m.paletteIdx = 0
+			m.paletteRes = m.reg.Search("")
+			return "", nil
+		},
+	})
+
+	for i := 0; i < int(tabCount); i++ {
+		i := i
+		r.Register(action.Action{
+			ID:       action.ID(fmt.Sprintf("ui.tab.%d", i+1)),
+			Title:    fmt.Sprintf("Switch to %s tab", Tab(i).String()),
+			Contexts: []action.Context{action.CtxGlobal},
+			Keys:     []string{fmt.Sprintf("%d", i+1)},
+			Run:      func() (string, error) { m.tab = Tab(i); return "", nil },
+		})
+	}
+
+	// Movement (transfer list).
+	r.Register(action.Action{
+		ID: "transfer.cursor.down", Title: "Move cursor down",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"j", "down"},
+		Run: func() (string, error) {
+			if m.cursor < len(m.filteredSnapshots())-1 {
+				m.cursor++
+			}
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.cursor.up", Title: "Move cursor up",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"k", "up"},
+		Run: func() (string, error) {
+			if m.cursor > 0 {
+				m.cursor--
+			}
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.cursor.bottom", Title: "Jump to bottom",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"G"},
+		Run: func() (string, error) {
+			n := len(m.filteredSnapshots())
+			if n > 0 {
+				m.cursor = n - 1
+			}
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.toggle.select", Title: "Toggle selection",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{" "},
+		Run: func() (string, error) {
+			list := m.filteredSnapshots()
+			if m.cursor >= 0 && m.cursor < len(list) {
+				h := list[m.cursor].InfoHash
+				m.selected[h] = !m.selected[h]
+				if !m.selected[h] {
+					delete(m.selected, h)
+				}
+			}
+			return "", nil
+		},
+	})
+
+	// Pause / resume / remove are wired against the engine.
+	r.Register(action.Action{
+		ID: "transfer.pause", Title: "Pause torrent",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"p"},
+		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Pause, "paused %d") },
+	})
+	r.Register(action.Action{
+		ID: "transfer.resume", Title: "Resume torrent",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"r"},
+		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Resume, "resumed %d") },
+	})
+	r.Register(action.Action{
+		ID: "transfer.recheck", Title: "Force re-check",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"R"},
+		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Recheck, "rechecking %d") },
+	})
+	r.Register(action.Action{
+		ID: "transfer.remove", Title: "Remove torrent (keep files)",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"x"},
+		Run: func() (string, error) {
+			fn := func(h string) error { return m.eng.Remove(h, false) }
+			return m.applyToCursorOrSelected(fn, "removed %d")
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.remove.with_files", Title: "Remove torrent and delete files",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"X"},
+		Run: func() (string, error) {
+			fn := func(h string) error { return m.eng.Remove(h, true) }
+			return m.applyToCursorOrSelected(fn, "removed (with files) %d")
+		},
+	})
+
+	// Add stubs — the actual Add dialog is built in a later loop.
+	r.Register(action.Action{
+		ID: "transfer.add.magnet", Title: "Add magnet (paste URL prompt)",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"a"},
+		Run: func() (string, error) {
+			return "add-magnet dialog: TODO (loop adds: input prompt)", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.add.file", Title: "Add .torrent file",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"A"},
+		Run: func() (string, error) {
+			return "add-file dialog: TODO (loop adds: file picker)", nil
+		},
+	})
+}
+
+// SetQuitFunc wires the bubbletea quit signal back into the model so the
+// "ui.quit" action can fire it. Called once from Run().
+func (m *Model) SetQuitFunc(fn func()) { m.quitFn = fn }
+
+// applyToCursorOrSelected runs fn against either the multi-select set or the
+// torrent under the cursor.
+func (m *Model) applyToCursorOrSelected(fn func(string) error, fmtMsg string) (string, error) {
+	hashes := []string{}
+	for h, sel := range m.selected {
+		if sel {
+			hashes = append(hashes, h)
+		}
+	}
+	if len(hashes) == 0 {
+		list := m.filteredSnapshots()
+		if m.cursor >= 0 && m.cursor < len(list) {
+			hashes = []string{list[m.cursor].InfoHash}
+		}
+	}
+	if len(hashes) == 0 {
+		return "", nil
+	}
+	ok := 0
+	var firstErr error
+	for _, h := range hashes {
+		if err := fn(h); err == nil {
+			ok++
+		} else if firstErr == nil {
+			firstErr = err
+		}
+	}
+	for h := range m.selected {
+		delete(m.selected, h)
+	}
+	if firstErr != nil && ok == 0 {
+		return "", firstErr
+	}
+	return fmt.Sprintf(fmtMsg, ok), nil
+}
+
+// Run starts the TUI program. It blocks until the user quits or ctx cancels.
+func Run(m *Model) error {
+	prog := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	m.SetQuitFunc(func() { prog.Quit() })
+	_, err := prog.Run()
+	return err
+}
