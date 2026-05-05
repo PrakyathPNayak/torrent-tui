@@ -114,6 +114,16 @@ func main() {
 	defer cancel()
 	eng.Start(ctx)
 
+	// Single shutdown chain. All services Stop in reverse-init order,
+	// engine last so subsystems can flush state through it.
+	var shutdownFns []func()
+	shutdown := func() {
+		for i := len(shutdownFns) - 1; i >= 0; i-- {
+			shutdownFns[i]()
+		}
+	}
+	defer shutdown()
+
 	rssAdder := func(link string, opts rss.AddOptions) error {
 		eopts := engine.AddOptions{
 			SavePath:    opts.SavePath,
@@ -126,6 +136,7 @@ func main() {
 	}
 	rssSvc := rss.New(mgr, rssAdder)
 	rssSvc.Start(ctx)
+	shutdownFns = append(shutdownFns, rssSvc.Stop)
 
 	apiSrv := api.New(mgr, eng)
 	if err := apiSrv.Start(ctx); err != nil {
@@ -133,26 +144,28 @@ func main() {
 	}
 	hk := hooks.New(mgr, eng)
 	hk.Start(ctx)
+	shutdownFns = append(shutdownFns, hk.Stop)
 
 	st, err := stats.New(cfg.General.DataDir, eng)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "warn: stats:", err)
 	} else {
 		st.Start(5*time.Second, 30*time.Second)
+		shutdownFns = append(shutdownFns, st.Stop)
 	}
 
 	sched := scheduler.New(mgr, eng)
 	sched.Start(ctx)
+	shutdownFns = append(shutdownFns, sched.Stop)
 
-	var ks *killswitch.Watcher
 	if cfg.Network.KillSwitch {
-		ks = killswitch.New(eng, cfg.Network.KillSwitchIface)
+		ks := killswitch.New(eng, cfg.Network.KillSwitchIface)
 		ks.Start(ctx)
+		shutdownFns = append(shutdownFns, ks.Stop)
 	}
 
-	var trk *tracker.Tracker
 	if cfg.Tracker.Enabled {
-		trk = tracker.New(tracker.Config{
+		trk := tracker.New(tracker.Config{
 			Bind:         cfg.Tracker.Bind,
 			Interval:     time.Duration(cfg.Tracker.IntervalSecs) * time.Second,
 			MinInterval:  time.Duration(cfg.Tracker.MinIntervalSecs) * time.Second,
@@ -160,22 +173,12 @@ func main() {
 		})
 		if err := trk.Start(ctx); err != nil {
 			fmt.Fprintln(os.Stderr, "warn: tracker:", err)
-			trk = nil
 		}
 	}
+	shutdownFns = append(shutdownFns, eng.Close)
 
 	if *headless {
 		<-ctx.Done()
-		if st != nil {
-			st.Stop()
-		}
-		if ks != nil {
-			ks.Stop()
-		}
-		sched.Stop()
-		hk.Stop()
-		rssSvc.Stop()
-		eng.Close()
 		return
 	}
 
@@ -186,28 +189,9 @@ func main() {
 	}
 	if err := tui.Run(m); err != nil {
 		fmt.Fprintln(os.Stderr, "tui:", err)
-		if st != nil {
-			st.Stop()
-		}
-		if ks != nil {
-			ks.Stop()
-		}
-		sched.Stop()
-		hk.Stop()
-		rssSvc.Stop()
-		eng.Close()
+		shutdown()
 		os.Exit(1)
 	}
-	if st != nil {
-		st.Stop()
-	}
-	if ks != nil {
-		ks.Stop()
-	}
-	sched.Stop()
-	hk.Stop()
-	rssSvc.Stop()
-	eng.Close()
 }
 
 func signalContext() (context.Context, context.CancelFunc) {
