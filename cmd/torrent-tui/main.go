@@ -11,6 +11,7 @@ import (
 	"torrent-tui/internal/api"
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
+	"torrent-tui/internal/hooks"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/tui"
 )
@@ -72,9 +73,12 @@ func main() {
 	if err := apiSrv.Start(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "warn: webapi:", err)
 	}
+	hk := hooks.New(mgr, eng)
+	hk.Start(ctx)
 
 	if *headless {
 		<-ctx.Done()
+		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
 		return
@@ -84,10 +88,12 @@ func main() {
 	m.SetRSS(rssSvc)
 	if err := tui.Run(m); err != nil {
 		fmt.Fprintln(os.Stderr, "tui:", err)
+		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
 		os.Exit(1)
 	}
+	hk.Stop()
 	rssSvc.Stop()
 	eng.Close()
 }
