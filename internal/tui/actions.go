@@ -324,6 +324,22 @@ func (m *Model) registerAltSpeedAction() {
 		})
 	}
 	m.reg.Register(action.Action{
+		ID: "net.ipv6.toggle", Title: "Toggle IPv6 (restart to apply)",
+		Help:     "Flips network.engine.enable_ipv6 in the config.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			cur := m.cfg.Get()
+			next := *cur
+			next.Engine = cur.Engine
+			next.Engine.EnableIPv6 = !cur.Engine.EnableIPv6
+			m.cfg.Replace(&next)
+			if next.Engine.EnableIPv6 {
+				return "ipv6: ON (restart to apply)", nil
+			}
+			return "ipv6: OFF (restart to apply)", nil
+		},
+	})
+	m.reg.Register(action.Action{
 		ID: "stats.export.csv", Title: "Export speed history (CSV)",
 		Help:     "Writes global speed history to ~/.cache/torrent-tui/speed-history-*.csv",
 		Contexts: []action.Context{action.CtxGlobal},
