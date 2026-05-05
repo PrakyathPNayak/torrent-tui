@@ -323,4 +323,20 @@ func (m *Model) registerAltSpeedAction() {
 			},
 		})
 	}
+	m.reg.Register(action.Action{
+		ID: "net.anonymous.toggle", Title: "Toggle anonymous mode",
+		Help:     "Blanks user-agent and randomizes peer ID prefix; takes effect after restart.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			cur := m.cfg.Get()
+			next := *cur
+			next.Network = cur.Network
+			next.Network.AnonymousMode = !cur.Network.AnonymousMode
+			m.cfg.Replace(&next)
+			if next.Network.AnonymousMode {
+				return "anonymous mode: ON (restart to apply)", nil
+			}
+			return "anonymous mode: OFF (restart to apply)", nil
+		},
+	})
 }
