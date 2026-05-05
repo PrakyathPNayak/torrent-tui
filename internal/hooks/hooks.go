@@ -150,11 +150,14 @@ func (s *Service) handleEvent(ev engine.Event) {
 	case "completed":
 		runShell(cfg.OnFinished, env)
 		notifySend(cfg, "Torrent finished", snap.Name)
+		emailNotify(cfg.Email, "torrent-tui: "+snap.Name+" finished",
+			fmt.Sprintf("Torrent %q finished downloading to %s", snap.Name, snap.SavePath))
 	case "removed":
 		runShell(cfg.OnRemoved, env)
 	case "error":
 		runShell(cfg.OnError, env)
 		notifySend(cfg, "Torrent error", snap.Name+": "+ev.Message)
+		emailNotify(cfg.Email, "torrent-tui: "+snap.Name+" error", snap.Name+": "+ev.Message)
 	case "metadata":
 		runShell(cfg.OnHashCheck, env)
 	case "tracker":
