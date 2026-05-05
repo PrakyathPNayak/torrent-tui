@@ -123,6 +123,7 @@ type torrentMeta struct {
 	smoothDL     float64
 	smoothUL     float64
 	errMsg       string
+	hist         *History
 }
 
 // Engine is the wrapper. It is safe for concurrent use.
@@ -137,6 +138,7 @@ type Engine struct {
 	dlLimit  *rate.Limiter
 	ulLimit  *rate.Limiter
 	dataDir  string
+	global   *History
 }
 
 // New constructs an Engine but does not start background loops.
@@ -213,6 +215,7 @@ func New(mgr *config.Manager) (*Engine, error) {
 		dlLimit: dl,
 		ulLimit: ul,
 		dataDir: cfg.General.DataDir,
+		global:  NewHistory(60 * 60), // up to one hour of 1-Hz samples
 	}, nil
 }
 
@@ -301,6 +304,7 @@ func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
 		tags:         append([]string(nil), opts.Tags...),
 		savePath:     opts.SavePath,
 		lastSampleAt: time.Now(),
+		hist:         NewHistory(60 * 60),
 	}
 	e.mu.Lock()
 	e.meta[t.InfoHash()] = tm
@@ -585,6 +589,7 @@ func (e *Engine) sampleLoop(ctx context.Context) {
 func (e *Engine) sample(now time.Time) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	var totDL, totUL int64
 	for ih, tm := range e.meta {
 		stats := tm.t.Stats()
 		dl := stats.BytesReadUsefulData.Int64()
@@ -595,13 +600,15 @@ func (e *Engine) sample(now time.Time) {
 		}
 		instDL := float64(dl-tm.lastDLBytes) / dt
 		instUL := float64(ul-tm.lastULBytes) / dt
-		// Exponential smoothing (alpha=0.3) keeps speed graphs stable.
 		const alpha = 0.3
 		tm.smoothDL = alpha*instDL + (1-alpha)*tm.smoothDL
 		tm.smoothUL = alpha*instUL + (1-alpha)*tm.smoothUL
 		tm.lastDLBytes = dl
 		tm.lastULBytes = ul
 		tm.lastSampleAt = now
+		tm.hist.Push(HistorySample{At: now, DL: int64(tm.smoothDL), UL: int64(tm.smoothUL)})
+		totDL += int64(tm.smoothDL)
+		totUL += int64(tm.smoothUL)
 
 		if tm.completedAt.IsZero() && tm.t.Info() != nil && tm.t.BytesMissing() == 0 {
 			tm.completedAt = now
@@ -610,6 +617,19 @@ func (e *Engine) sample(now time.Time) {
 			go e.emit(Event{Kind: "completed", InfoHash: ihStr, Message: name, At: now})
 		}
 	}
+	e.global.Push(HistorySample{At: now, DL: totDL, UL: totUL})
+}
+
+// GlobalHistory returns the global speed history snapshot.
+func (e *Engine) GlobalHistory() []HistorySample { return e.global.Snapshot() }
+
+// TorrentHistory returns per-torrent speed history.
+func (e *Engine) TorrentHistory(hash string) ([]HistorySample, error) {
+	tm, _, err := e.lookup(hash)
+	if err != nil {
+		return nil, err
+	}
+	return tm.hist.Snapshot(), nil
 }
 
 func savePathFor(cfg *config.Config, tm *torrentMeta) string {

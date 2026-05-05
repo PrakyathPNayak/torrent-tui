@@ -313,7 +313,7 @@ func (m *Model) renderMain(w, h int) string {
 	case TabRSS:
 		return m.placeholder("RSS", "press a to add a feed", w, h)
 	case TabStats:
-		return m.placeholder("Statistics", "session and all-time totals will appear here", w, h)
+		return m.renderStats(w, h)
 	case TabLog:
 		return m.placeholder("Log", "engine + UI events stream here", w, h)
 	}
