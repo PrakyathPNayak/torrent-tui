@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anacrolix/dht/v2"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/mse"
@@ -849,4 +850,30 @@ if on {
 dl, ul = next.Speed.AltDLBps, next.Speed.AltULBps
 }
 e.SetGlobalLimits(dl, ul)
+}
+
+// AltSpeedActive returns whether the alternate speed profile is currently engaged.
+func (e *Engine) AltSpeedActive() bool { return e.cfg.Get().Speed.UseAlt }
+
+// DHTNodes returns the total number of nodes currently visible across all
+// active DHT servers attached to the client. Returns 0 when DHT is disabled.
+func (e *Engine) DHTNodes() int {
+total := 0
+for _, s := range e.cl.DhtServers() {
+if st, ok := s.Stats().(dht.ServerStats); ok {
+total += st.Nodes
+}
+}
+return total
+}
+
+// ActiveConnections returns the sum of active peer connections across all torrents.
+func (e *Engine) ActiveConnections() int {
+e.mu.RLock()
+defer e.mu.RUnlock()
+n := 0
+for _, tm := range e.meta {
+n += len(tm.t.PeerConns())
+}
+return n
 }

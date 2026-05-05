@@ -432,6 +432,12 @@ func (m *Model) renderStatus() string {
 	}
 	left := fmt.Sprintf(" ⇣ %s/s   ⇡ %s/s   torrents %d   port %d ",
 		humanBytes(dl), humanBytes(ul), len(m.snapshots), cfg.Network.ListenPort)
+	if m.eng != nil {
+		left += fmt.Sprintf(" DHT %d   peers %d ", m.eng.DHTNodes(), m.eng.ActiveConnections())
+		if m.eng.AltSpeedActive() {
+			left += lipgloss.NewStyle().Foreground(m.thm.Warn).Render(" ◐ALT ")
+		}
+	}
 	if m.stats != nil {
 		st := m.stats.Snapshot()
 		left += fmt.Sprintf(" sess %s↓/%s↑ all %s↓/%s↑ ",
