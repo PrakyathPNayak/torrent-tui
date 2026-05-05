@@ -17,6 +17,7 @@ const (
 	promptAddFile
 	promptAddHash
 	promptRename
+	promptSearch
 )
 
 // prompt is a single-line modal text prompt. We keep it minimal — multi-field
@@ -98,6 +99,8 @@ func (m *Model) handlePromptSubmit(kind promptKind, val, target string) tea.Cmd 
 	case promptRename:
 		_ = target
 		return statusCmd(statusMsg{text: "rename: not yet implemented", err: false})
+	case promptSearch:
+		return m.startSearch(val)
 	}
 	return nil
 }

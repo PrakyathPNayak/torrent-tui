@@ -10,6 +10,7 @@ import (
 
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
+	"torrent-tui/internal/search"
 	"torrent-tui/internal/tui/action"
 	"torrent-tui/internal/tui/theme"
 )
@@ -80,24 +81,30 @@ type Model struct {
 
 	showDetail bool
 	detailTab  detailTab
+
+	search     searchState
+	searchPump chan tea.Msg
 }
 
 // NewModel builds the TUI model and registers default actions.
 func NewModel(cfgMgr *config.Manager, eng *engine.Engine) *Model {
 	thm := theme.ByName(cfgMgr.Get().UI.Theme)
 	m := &Model{
-		cfg:      cfgMgr,
-		eng:      eng,
-		reg:      action.NewRegistry(),
-		thm:      thm,
-		selected: map[string]bool{},
+		cfg:        cfgMgr,
+		eng:        eng,
+		reg:        action.NewRegistry(),
+		thm:        thm,
+		selected:   map[string]bool{},
+		searchPump: make(chan tea.Msg, 256),
 	}
+	m.search.engine = newSearchEngine(cfgMgr.Get())
 	m.registerActions()
+	m.registerSearchActions()
 	return m
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.tick(), tea.SetWindowTitle("torrent-tui"))
+	return tea.Batch(m.tick(), m.pumpSearchResults(), tea.SetWindowTitle("torrent-tui"))
 }
 
 // tick schedules a refresh based on the configured interval.
@@ -129,6 +136,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusErr = msg.err
 		m.statusUntil = time.Now().Add(3 * time.Second)
 		return m, nil
+	case searchResultMsg:
+		m.handleSearchResultMsg(search.Result(msg))
+		return m, m.pumpSearchResults()
+	case searchDoneMsg:
+		m.handleSearchDone(msg.count, msg.elapsed)
+		return m, tea.Batch(
+			m.pumpSearchResults(),
+			func() tea.Msg {
+				return statusMsg{text: fmt.Sprintf("search done: %d results in %s", msg.count, msg.elapsed.Truncate(time.Millisecond))}
+			},
+		)
 	case tea.KeyMsg:
 		// Modal prompt has highest priority; only ctrl+c escapes globally.
 		if m.prompt.kind != promptNone {
@@ -309,7 +327,7 @@ func (m *Model) renderMain(w, h int) string {
 		}
 		return m.renderTransfers(w, h)
 	case TabSearch:
-		return m.placeholder("Search", "press / to query, p to manage plugins", w, h)
+		return m.renderSearch(w, h)
 	case TabRSS:
 		return m.placeholder("RSS", "press a to add a feed", w, h)
 	case TabStats:

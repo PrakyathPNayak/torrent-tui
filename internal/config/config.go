@@ -141,12 +141,21 @@ type RSS struct {
 }
 
 type Search struct {
-	PluginsDir   string `toml:"plugins_dir"`
-	JackettURL   string `toml:"jackett_url"`
-	JackettKey   string `toml:"jackett_key"`
-	ProwlarrURL  string `toml:"prowlarr_url"`
-	ProwlarrKey  string `toml:"prowlarr_key"`
-	TimeoutSecs  int    `toml:"timeout_secs"`
+	PluginsDir   string             `toml:"plugins_dir"`
+	JackettURL   string             `toml:"jackett_url"`
+	JackettKey   string             `toml:"jackett_key"`
+	ProwlarrURL  string             `toml:"prowlarr_url"`
+	ProwlarrKey  string             `toml:"prowlarr_key"`
+	TimeoutSecs  int                `toml:"timeout_secs"`
+	Torznab      []TorznabIndexer   `toml:"torznab"`
+}
+
+// TorznabIndexer is a single user-defined torznab endpoint.
+type TorznabIndexer struct {
+	Name    string `toml:"name"`
+	URL     string `toml:"url"`
+	APIKey  string `toml:"api_key"`
+	Enabled bool   `toml:"enabled"`
 }
 
 type Hooks struct {
