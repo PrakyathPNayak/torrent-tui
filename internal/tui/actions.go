@@ -6,6 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"torrent-tui/internal/tui/action"
+	"torrent-tui/internal/tui/theme"
 )
 
 // registerActions populates the global action registry. Each Run callback is
@@ -305,4 +306,21 @@ func (m *Model) registerAltSpeedAction() {
 			return "alt speed: OFF", nil
 		},
 	})
+	for _, name := range []string{"dark", "light", "dracula", "catppuccin", "nord", "gruvbox", "solarized"} {
+		n := name
+		m.reg.Register(action.Action{
+			ID: action.ID("ui.theme." + n), Title: "Theme: " + n,
+			Help:     "Switch UI theme to " + n + " and persist to config.",
+			Contexts: []action.Context{action.CtxGlobal},
+			Run: func() (string, error) {
+				cur := m.cfg.Get()
+				next := *cur
+				next.UI = cur.UI
+				next.UI.Theme = n
+				m.cfg.Replace(&next)
+				m.thm = theme.ByName(n)
+				return "theme: " + n, nil
+			},
+		})
+	}
 }
