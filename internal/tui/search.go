@@ -3,6 +3,9 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +18,31 @@ import (
 	"torrent-tui/internal/search"
 	"torrent-tui/internal/tui/action"
 )
+
+// fetchTorrentToTemp downloads a remote .torrent file to a tempfile and
+// returns its path. The caller is responsible for unlinking it.
+func fetchTorrentToTemp(url string) (string, error) {
+	cli := &http.Client{Timeout: 30 * time.Second}
+	resp, err := cli.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("fetch %s: %s", url, resp.Status)
+	}
+	f, err := os.CreateTemp("", "tt-*.torrent")
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(f, io.LimitReader(resp.Body, 32<<20)); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", err
+	}
+	f.Close()
+	return f.Name(), nil
+}
 
 // searchState owns the Search tab. Results stream in via a channel; bubbletea
 // commands forward each Result and the close into the Update loop.
@@ -227,10 +255,15 @@ func (m *Model) addCurrentSearchResult() (string, error) {
 			return "", err
 		}
 	case r.URL != "":
-		// Best effort: anacrolix accepts magnet only here. For HTTP .torrent
-		// URLs we'd need to download first; defer to a later loop. For now
-		// surface a hint.
-		return "", fmt.Errorf("indexer returned http URL, not magnet (download support pending)")
+		// Fetch the .torrent over HTTP, write to a temp file, then add it.
+		tmp, err := fetchTorrentToTemp(r.URL)
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(tmp)
+		if _, err := m.eng.AddFile(tmp, opts); err != nil {
+			return "", err
+		}
 	default:
 		return "", fmt.Errorf("no magnet or URL on result")
 	}
