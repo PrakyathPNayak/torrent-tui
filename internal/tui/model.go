@@ -12,6 +12,7 @@ import (
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/search"
+	"torrent-tui/internal/stats"
 	"torrent-tui/internal/tui/action"
 	"torrent-tui/internal/tui/theme"
 )
@@ -86,7 +87,11 @@ type Model struct {
 	search     searchState
 	searchPump chan tea.Msg
 	rss        *rss.Service
+	stats      *stats.Tracker
 }
+
+// SetStats attaches the stats tracker for status-bar and Stats tab rendering.
+func (m *Model) SetStats(s *stats.Tracker) { m.stats = s }
 
 // NewModel builds the TUI model and registers default actions.
 func NewModel(cfgMgr *config.Manager, eng *engine.Engine) *Model {
@@ -425,6 +430,12 @@ func (m *Model) renderStatus() string {
 	}
 	left := fmt.Sprintf(" ⇣ %s/s   ⇡ %s/s   torrents %d   port %d ",
 		humanBytes(dl), humanBytes(ul), len(m.snapshots), cfg.Network.ListenPort)
+	if m.stats != nil {
+		st := m.stats.Snapshot()
+		left += fmt.Sprintf(" sess %s↓/%s↑ all %s↓/%s↑ ",
+			humanBytes(st.SessionDownloaded), humanBytes(st.SessionUploaded),
+			humanBytes(st.AllTimeDownloaded), humanBytes(st.AllTimeUploaded))
+	}
 	right := " ? help · : palette · q quit "
 	statusText := m.statusText
 	if statusText != "" {

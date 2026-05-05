@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"torrent-tui/internal/api"
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/hooks"
 	"torrent-tui/internal/rss"
+	"torrent-tui/internal/stats"
 	"torrent-tui/internal/tui"
 )
 
@@ -76,8 +78,18 @@ func main() {
 	hk := hooks.New(mgr, eng)
 	hk.Start(ctx)
 
+	st, err := stats.New(cfg.General.DataDir, eng)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warn: stats:", err)
+	} else {
+		st.Start(5*time.Second, 30*time.Second)
+	}
+
 	if *headless {
 		<-ctx.Done()
+		if st != nil {
+			st.Stop()
+		}
 		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
@@ -86,12 +98,21 @@ func main() {
 
 	m := tui.NewModel(mgr, eng)
 	m.SetRSS(rssSvc)
+	if st != nil {
+		m.SetStats(st)
+	}
 	if err := tui.Run(m); err != nil {
 		fmt.Fprintln(os.Stderr, "tui:", err)
+		if st != nil {
+			st.Stop()
+		}
 		hk.Stop()
 		rssSvc.Stop()
 		eng.Close()
 		os.Exit(1)
+	}
+	if st != nil {
+		st.Stop()
 	}
 	hk.Stop()
 	rssSvc.Stop()
