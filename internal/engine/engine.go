@@ -263,6 +263,34 @@ type httpRequest = stdHTTPRequest
 func (e *Engine) Start(ctx context.Context) {
 	e.wg.Add(1)
 	go e.sampleLoop(ctx)
+	e.wg.Add(1)
+	go e.configReloadLoop(ctx)
+}
+
+// configReloadLoop subscribes to config Replace() events and re-applies the
+// hot-reload-friendly subset (global speed limits, ipfilter path, autocat).
+func (e *Engine) configReloadLoop(ctx context.Context) {
+	defer e.wg.Done()
+	sub := e.cfg.Subscribe()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-e.closing:
+			return
+		case <-sub:
+			cur := e.cfg.Get()
+			dl, ul := cur.Speed.GlobalDLBps, cur.Speed.GlobalULBps
+			if cur.Speed.UseAlt {
+				dl, ul = cur.Speed.AltDLBps, cur.Speed.AltULBps
+			}
+			e.SetGlobalLimits(dl, ul)
+			e.cat = autocat.New(cur.AutoCat)
+			if e.ipf != nil && cur.Network.IPFilter != "" {
+				_ = e.ipf.LoadFile(cur.Network.IPFilter)
+			}
+		}
+	}
 }
 
 // Close shuts down the engine and waits for goroutines to exit.
