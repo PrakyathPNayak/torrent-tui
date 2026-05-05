@@ -5,6 +5,8 @@ package engine
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -175,6 +177,13 @@ func New(mgr *config.Manager) (*Engine, error) {
 	clCfg.HTTPUserAgent = cfg.Engine.UserAgent
 	clCfg.Bep20 = cfg.Engine.PeerIDPrefix
 	clCfg.ExtendedHandshakeClientVersion = cfg.Engine.UserAgent
+	if cfg.Network.AnonymousMode {
+		clCfg.HTTPUserAgent = ""
+		clCfg.ExtendedHandshakeClientVersion = ""
+		var rb [6]byte
+		_, _ = crand.Read(rb[:])
+		clCfg.Bep20 = "-XX0000-" + hex.EncodeToString(rb[:])[:4]
+	}
 	clCfg.EstablishedConnsPerTorrent = cfg.Network.PerTorrentConns
 
 	ipFilter := ipfilter.New()
