@@ -66,7 +66,7 @@ func (w *Watcher) tick() {
 		action = "pause"
 	}
 	if maxRatio <= 0 && maxSeedSecs <= 0 {
-		return
+		// Even if no global limits, per-torrent overrides may apply.
 	}
 	for _, s := range w.eng.Snapshots() {
 		if s.State != "seeding" && s.State != "completed" {
@@ -79,11 +79,19 @@ func (w *Watcher) tick() {
 			continue
 		}
 		hit := false
-		if maxRatio > 0 && s.Ratio >= maxRatio {
+		ratioLim := maxRatio
+		if s.RatioLimit > 0 {
+			ratioLim = s.RatioLimit
+		}
+		timeLim := time.Duration(maxSeedSecs) * time.Second
+		if s.TimeLimit > 0 {
+			timeLim = s.TimeLimit
+		}
+		if ratioLim > 0 && s.Ratio >= ratioLim {
 			hit = true
 		}
-		if maxSeedSecs > 0 && !s.CompletedAt.IsZero() &&
-			time.Since(s.CompletedAt) >= time.Duration(maxSeedSecs)*time.Second {
+		if timeLim > 0 && !s.CompletedAt.IsZero() &&
+			time.Since(s.CompletedAt) >= timeLim {
 			hit = true
 		}
 		if !hit {

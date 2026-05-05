@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -22,6 +24,7 @@ const (
 	promptSetCategory
 	promptSetTags
 	promptMinSeeds
+	promptSeedLimit
 )
 
 // prompt is a single-line modal text prompt. We keep it minimal — multi-field
@@ -138,6 +141,37 @@ func (m *Model) handlePromptSubmit(kind promptKind, val, target string) tea.Cmd 
 		}
 		m.search.minSeeds = n
 		return statusCmd(statusMsg{text: fmt.Sprintf("min seeders filter: %d", n), err: false})
+	case promptSeedLimit:
+		// Format: "<ratio>,<minutes>" — either may be empty/0 to clear that limit.
+		parts := strings.SplitN(val, ",", 2)
+		ratioS := strings.TrimSpace(parts[0])
+		minsS := ""
+		if len(parts) == 2 {
+			minsS = strings.TrimSpace(parts[1])
+		}
+		var ratio float64
+		var dur time.Duration
+		if ratioS != "" {
+			f, err := strconv.ParseFloat(ratioS, 64)
+			if err != nil {
+				return statusCmd(statusMsg{text: "ratio: " + err.Error(), err: true})
+			}
+			ratio = f
+		}
+		if minsS != "" {
+			n, err := strconv.Atoi(minsS)
+			if err != nil {
+				return statusCmd(statusMsg{text: "minutes: " + err.Error(), err: true})
+			}
+			dur = time.Duration(n) * time.Minute
+		}
+		msg, err := m.applyToCursorOrSelected(func(h string) error {
+			return m.eng.SetSeedLimits(h, ratio, dur)
+		}, "seed limits set on %d torrents")
+		if err != nil {
+			return statusCmd(statusMsg{text: "seed limits: " + err.Error(), err: true})
+		}
+		return statusCmd(statusMsg{text: msg, err: false})
 	}
 	return nil
 }

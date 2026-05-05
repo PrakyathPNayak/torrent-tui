@@ -92,6 +92,8 @@ type Snapshot struct {
 	Error          string
 	Priority       Priority
 	QueuePos       int
+	RatioLimit     float64       // per-torrent override; 0 = use global
+	TimeLimit      time.Duration // per-torrent override; 0 = use global
 }
 
 // Priority levels mirror qBittorrent's three-band model.
@@ -132,6 +134,8 @@ type torrentMeta struct {
 	hist         *History
 	dlLimitBps   int // per-torrent override; 0 = use global
 	ulLimitBps   int
+	ratioLimit   float64       // 0 = use global
+	timeLimit    time.Duration // 0 = use global
 }
 
 // Engine is the wrapper. It is safe for concurrent use.
@@ -642,6 +646,8 @@ func (e *Engine) snapshotLocked(tm *torrentMeta) Snapshot {
 		Error:          tm.errMsg,
 		Priority:       tm.priority,
 		QueuePos:       tm.queuePos,
+		RatioLimit:     tm.ratioLimit,
+		TimeLimit:      tm.timeLimit,
 	}
 }
 
@@ -923,6 +929,26 @@ func (e *Engine) SetTags(hash string, tags []string) error {
 	cp := make([]string, len(tags))
 	copy(cp, tags)
 	tm.tags = cp
+	e.mu.Unlock()
+	e.persistRecord(tm, "")
+	return nil
+}
+
+// SetSeedLimits sets per-torrent ratio and time limits (0 = use global).
+// Persists via the state store.
+func (e *Engine) SetSeedLimits(hash string, ratio float64, timeLimit time.Duration) error {
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		e.mu.Unlock()
+		return errors.New("torrent not found")
+	}
+	tm.ratioLimit = ratio
+	tm.timeLimit = timeLimit
 	e.mu.Unlock()
 	e.persistRecord(tm, "")
 	return nil

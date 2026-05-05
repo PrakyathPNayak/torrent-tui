@@ -379,6 +379,15 @@ func (m *Model) registerAltSpeedAction() {
 		},
 	})
 	m.reg.Register(action.Action{
+		ID: "torrent.seedlimits.set", Title: "Set seed limits (ratio,minutes)",
+		Help:     "Per-torrent seed ratio and seed-time-minutes overrides; comma-separated, blank/0 to clear.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			m.prompt = newPrompt(promptSeedLimit, "Seed limits ratio,minutes", "2.0,1440")
+			return "", nil
+		},
+	})
+	m.reg.Register(action.Action{
 		ID: "net.anonymous.toggle", Title: "Toggle anonymous mode",
 		Help:     "Blanks user-agent and randomizes peer ID prefix; takes effect after restart.",
 		Contexts: []action.Context{action.CtxGlobal},
