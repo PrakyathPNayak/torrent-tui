@@ -897,12 +897,14 @@ func (e *Engine) SetCategory(hash, cat string) error {
 		return err
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	tm, ok := e.meta[ih]
 	if !ok {
+		e.mu.Unlock()
 		return errors.New("torrent not found")
 	}
 	tm.category = cat
+	e.mu.Unlock()
+	e.persistRecord(tm, "")
 	return nil
 }
 
@@ -913,14 +915,16 @@ func (e *Engine) SetTags(hash string, tags []string) error {
 		return err
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	tm, ok := e.meta[ih]
 	if !ok {
+		e.mu.Unlock()
 		return errors.New("torrent not found")
 	}
 	cp := make([]string, len(tags))
 	copy(cp, tags)
 	tm.tags = cp
+	e.mu.Unlock()
+	e.persistRecord(tm, "")
 	return nil
 }
 
