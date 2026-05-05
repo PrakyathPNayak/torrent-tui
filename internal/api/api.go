@@ -116,6 +116,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/setUploadLimit", s.requireAuth(s.torrentsSetUploadLimit))
 	mux.HandleFunc("/api/v2/torrents/downloadLimit", s.requireAuth(s.torrentsDownloadLimit))
 	mux.HandleFunc("/api/v2/torrents/uploadLimit", s.requireAuth(s.torrentsUploadLimit))
+	mux.HandleFunc("/api/v2/torrents/setCategory", s.requireAuth(s.torrentsSetCategory))
+	mux.HandleFunc("/api/v2/torrents/addTags", s.requireAuth(s.torrentsAddTags))
+	mux.HandleFunc("/api/v2/torrents/removeTags", s.requireAuth(s.torrentsRemoveTags))
 	mux.HandleFunc("/api/v2/torrents/add", s.requireAuth(s.torrentsAdd))
 }
 
@@ -545,6 +548,68 @@ func (s *Server) torrentsUploadLimit(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// torrentsSetCategory implements POST /api/v2/torrents/setCategory.
+// Form fields: hashes (|-separated), category. Empty hash list = no-op.
+func (s *Server) torrentsSetCategory(w http.ResponseWriter, r *http.Request) {
+	cat := r.FormValue("category")
+	for h := range splitHashes(r.FormValue("hashes")) {
+		_ = s.eng.SetCategory(h, cat)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsAddTags merges the supplied comma-separated tags into each torrent's
+// existing tag set; SetTags is a replace, so we read-merge-write here.
+func (s *Server) torrentsAddTags(w http.ResponseWriter, r *http.Request) {
+	add := splitCSV(r.FormValue("tags"))
+	for h := range splitHashes(r.FormValue("hashes")) {
+		snap, ok := s.eng.Snapshot(h)
+		if !ok {
+			continue
+		}
+		seen := map[string]bool{}
+		merged := []string{}
+		for _, t := range snap.Tags {
+			if t == "" || seen[t] {
+				continue
+			}
+			seen[t] = true
+			merged = append(merged, t)
+		}
+		for _, t := range add {
+			if t == "" || seen[t] {
+				continue
+			}
+			seen[t] = true
+			merged = append(merged, t)
+		}
+		_ = s.eng.SetTags(h, merged)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsRemoveTags drops the supplied tags from each torrent.
+func (s *Server) torrentsRemoveTags(w http.ResponseWriter, r *http.Request) {
+	rm := map[string]bool{}
+	for _, t := range splitCSV(r.FormValue("tags")) {
+		rm[t] = true
+	}
+	for h := range splitHashes(r.FormValue("hashes")) {
+		snap, ok := s.eng.Snapshot(h)
+		if !ok {
+			continue
+		}
+		kept := make([]string, 0, len(snap.Tags))
+		for _, t := range snap.Tags {
+			if !rm[t] {
+				kept = append(kept, t)
+			}
+		}
+		_ = s.eng.SetTags(h, kept)
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) torrentsAdd(w http.ResponseWriter, r *http.Request) {
