@@ -83,6 +83,7 @@ type Model struct {
 
 	showDetail bool
 	detailTab  detailTab
+	fileCursor int
 
 	search     searchState
 	searchPump chan tea.Msg

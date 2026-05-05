@@ -180,6 +180,62 @@ func (m *Model) registerActions() {
 			return "", nil
 		},
 	})
+
+	// File priority editor — only meaningful while the Files detail tab is up.
+	prio := func(name string) func() (string, error) {
+		return func() (string, error) {
+			if !m.showDetail || m.detailTab != detailFiles {
+				return "", nil
+			}
+			list := m.filteredSnapshots()
+			if m.cursor < 0 || m.cursor >= len(list) {
+				return "", nil
+			}
+			s := &list[m.cursor]
+			files, err := m.eng.Files(s.InfoHash)
+			if err != nil || m.fileCursor >= len(files) {
+				return "", err
+			}
+			if err := m.eng.SetFilePriority(s.InfoHash, files[m.fileCursor].Index, name); err != nil {
+				return "", err
+			}
+			return "priority: " + name, nil
+		}
+	}
+	for _, p := range []struct {
+		key, name string
+	}{{"0", "none"}, {"1", "normal"}, {"2", "high"}, {"3", "now"}} {
+		p := p
+		r.Register(action.Action{
+			ID:       action.ID("file.prio." + p.name),
+			Title:    "Set file priority: " + p.name,
+			Contexts: []action.Context{action.CtxTransfer},
+			Keys:     []string{p.key},
+			Run:      prio(p.name),
+		})
+	}
+	r.Register(action.Action{
+		ID: "file.cursor.down", Title: "Files: cursor down",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"J"},
+		Run: func() (string, error) {
+			if m.showDetail && m.detailTab == detailFiles {
+				m.fileCursor++
+			}
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "file.cursor.up", Title: "Files: cursor up",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"K"},
+		Run: func() (string, error) {
+			if m.showDetail && m.detailTab == detailFiles {
+				if m.fileCursor > 0 {
+					m.fileCursor--
+				}
+			}
+			return "", nil
+		},
+	})
 }
 
 // SetQuitFunc wires the bubbletea quit signal back into the model so the

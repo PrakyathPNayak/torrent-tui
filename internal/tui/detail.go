@@ -137,16 +137,30 @@ func (m *Model) renderDetailFiles(s engine.Snapshot, w, h int) string {
 	if err != nil || files == nil {
 		return lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("metadata not yet received")
 	}
+	if m.fileCursor >= len(files) {
+		m.fileCursor = len(files) - 1
+	}
+	if m.fileCursor < 0 {
+		m.fileCursor = 0
+	}
 	rows := []string{lipgloss.NewStyle().Bold(true).Render(
-		fmt.Sprintf("%-50s %10s %6s %s", "Path", "Size", "Done%", "Prio"))}
-	for _, f := range files {
+		fmt.Sprintf("  %-48s %10s %6s %s", "Path", "Size", "Done%", "Prio"))}
+	cursorStyle := lipgloss.NewStyle().Background(m.thm.Accent).Foreground(m.thm.Bg)
+	for i, f := range files {
 		pct := 0.0
 		if f.Length > 0 {
 			pct = float64(f.Done) / float64(f.Length) * 100
 		}
-		rows = append(rows, fmt.Sprintf("%-50s %10s %5.1f%% %s",
-			truncate(f.Path, 50), humanBytes(f.Length), pct, f.Priority))
+		line := fmt.Sprintf("  %-48s %10s %5.1f%% %s",
+			truncate(f.Path, 48), humanBytes(f.Length), pct, f.Priority)
+		if i == m.fileCursor {
+			line = cursorStyle.Render(">" + line[1:])
+		}
+		rows = append(rows, line)
 	}
+	rows = append(rows,
+		lipgloss.NewStyle().Foreground(m.thm.Subtle).Render(
+			"j/k move · 0 skip · 1 normal · 2 high · 3 now"))
 	return strings.Join(rows, "\n")
 }
 
