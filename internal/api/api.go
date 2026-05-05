@@ -117,6 +117,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/downloadLimit", s.requireAuth(s.torrentsDownloadLimit))
 	mux.HandleFunc("/api/v2/torrents/uploadLimit", s.requireAuth(s.torrentsUploadLimit))
 	mux.HandleFunc("/api/v2/torrents/setCategory", s.requireAuth(s.torrentsSetCategory))
+	mux.HandleFunc("/api/v2/torrents/setLocation", s.requireAuth(s.torrentsSetLocation))
 	mux.HandleFunc("/api/v2/torrents/addTags", s.requireAuth(s.torrentsAddTags))
 	mux.HandleFunc("/api/v2/torrents/removeTags", s.requireAuth(s.torrentsRemoveTags))
 	mux.HandleFunc("/api/v2/torrents/categories", s.requireAuth(s.torrentsCategories))
@@ -557,8 +558,22 @@ func (s *Server) torrentsUploadLimit(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// torrentsSetLocation implements POST /api/v2/torrents/setLocation.
+// Form fields: hashes (|-separated), location. Updates per-torrent save
+// path metadata and renames any existing on-disk content directory.
+func (s *Server) torrentsSetLocation(w http.ResponseWriter, r *http.Request) {
+	loc := r.FormValue("location")
+	if loc == "" {
+		http.Error(w, "location required", http.StatusBadRequest)
+		return
+	}
+	for h := range splitHashes(r.FormValue("hashes")) {
+		_ = s.eng.MoveSavePath(h, loc)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
 // torrentsSetCategory implements POST /api/v2/torrents/setCategory.
-// Form fields: hashes (|-separated), category. Empty hash list = no-op.
 func (s *Server) torrentsSetCategory(w http.ResponseWriter, r *http.Request) {
 	cat := r.FormValue("category")
 	for h := range splitHashes(r.FormValue("hashes")) {

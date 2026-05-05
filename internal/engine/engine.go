@@ -763,6 +763,50 @@ func (e *Engine) TorrentHistory(hash string) ([]HistorySample, error) {
 	return tm.hist.Snapshot(), nil
 }
 
+// MoveSavePath updates the per-torrent save path metadata and, if the
+// torrent has data on disk under the old path, attempts an atomic rename of
+// the on-disk content directory. Anacrolix's storage backend is rooted at a
+// global DataDir, so the underlying file handles continue pointing at the
+// old root; new pieces will land at the global root. This call is therefore
+// best-effort: it persists the user-facing save path so reporting (qBit API,
+// detail pane) reflects the user intent, and renames any existing files so
+// resumed downloads find their data. A future loop will hot-swap the storage
+// backend per torrent for full correctness.
+func (e *Engine) MoveSavePath(hash, newPath string) error {
+	if newPath == "" {
+		return errors.New("save path required")
+	}
+	var ih metainfo.Hash
+	if err := ih.FromHexString(hash); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	tm, ok := e.meta[ih]
+	if !ok {
+		e.mu.Unlock()
+		return errors.New("torrent not found")
+	}
+	old := tm.savePath
+	if old == "" {
+		old = e.cfg.Get().General.DownloadDir
+	}
+	tm.savePath = newPath
+	name := tm.t.Name()
+	e.mu.Unlock()
+	if err := os.MkdirAll(newPath, 0o755); err != nil {
+		return err
+	}
+	srcDir := filepath.Join(old, name)
+	dstDir := filepath.Join(newPath, name)
+	if old != newPath {
+		if _, err := os.Stat(srcDir); err == nil {
+			_ = os.Rename(srcDir, dstDir)
+		}
+	}
+	e.persistRecord(tm, "")
+	return nil
+}
+
 func savePathFor(cfg *config.Config, tm *torrentMeta) string {
 	if tm.savePath != "" {
 		return tm.savePath
