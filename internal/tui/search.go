@@ -57,6 +57,7 @@ type searchState struct {
 	cancel    context.CancelFunc
 	sortKey   string // name|size|seeders|source
 	sortDesc  bool
+	minSeeds  int
 }
 
 func newSearchEngine(cfg *config.Config) *search.Engine {
@@ -228,6 +229,9 @@ func (m *Model) renderSearch(w, h int) string {
 	}
 	for i := m.search.listOff; i < end; i++ {
 		r := m.search.results[i]
+		if m.search.minSeeds > 0 && r.Seeders < m.search.minSeeds {
+			continue
+		}
 		row := fmt.Sprintf("%-*s %10s %6d %6d %12s %8s",
 			titleW, truncate(r.Title, titleW),
 			humanBytes(r.Size), r.Seeders, r.Leechers,

@@ -324,6 +324,15 @@ func (m *Model) registerAltSpeedAction() {
 		})
 	}
 	m.reg.Register(action.Action{
+		ID: "search.filter.minseeds", Title: "Search: set min seeders",
+		Help:     "Hide search results below this seeder count.",
+		Contexts: []action.Context{action.CtxGlobal},
+		Run: func() (string, error) {
+			m.prompt = newPrompt(promptMinSeeds, "Min seeders filter (0 = off)", "5")
+			return "", nil
+		},
+	})
+	m.reg.Register(action.Action{
 		ID: "net.ipv6.toggle", Title: "Toggle IPv6 (restart to apply)",
 		Help:     "Flips network.engine.enable_ipv6 in the config.",
 		Contexts: []action.Context{action.CtxGlobal},

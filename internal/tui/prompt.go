@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,6 +21,7 @@ const (
 	promptSearch
 	promptSetCategory
 	promptSetTags
+	promptMinSeeds
 )
 
 // prompt is a single-line modal text prompt. We keep it minimal — multi-field
@@ -126,6 +128,16 @@ func (m *Model) handlePromptSubmit(kind promptKind, val, target string) tea.Cmd 
 			return statusCmd(statusMsg{text: "set tags: " + err.Error(), err: true})
 		}
 		return statusCmd(statusMsg{text: msg, err: false})
+	case promptMinSeeds:
+		n := 0
+		for _, c := range val {
+			if c < '0' || c > '9' {
+				return statusCmd(statusMsg{text: "min-seeds: digits only", err: true})
+			}
+			n = n*10 + int(c-'0')
+		}
+		m.search.minSeeds = n
+		return statusCmd(statusMsg{text: fmt.Sprintf("min seeders filter: %d", n), err: false})
 	}
 	return nil
 }
