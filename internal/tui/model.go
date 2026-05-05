@@ -75,6 +75,7 @@ type Model struct {
 	pendingChord string // for "g g", "g t" multi-key chords
 	chordExpires time.Time
 
+	prompt prompt
 	quitFn func()
 }
 
@@ -113,7 +114,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		m.snapshots = m.eng.Snapshots()
-		// expire stale chord
 		if m.pendingChord != "" && time.Now().After(m.chordExpires) {
 			m.pendingChord = ""
 		}
@@ -127,6 +127,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.statusUntil = time.Now().Add(3 * time.Second)
 		return m, nil
 	case tea.KeyMsg:
+		// Modal prompt has highest priority; only ctrl+c escapes globally.
+		if m.prompt.kind != promptNone {
+			if msg.String() == "ctrl+c" {
+				if m.quitFn != nil {
+					m.quitFn()
+				}
+				return m, nil
+			}
+			return m.updatePrompt(msg)
+		}
 		return m.handleKey(msg)
 	}
 	return m, nil
@@ -227,6 +237,9 @@ func (m *Model) View() string {
 
 	if m.showPalette {
 		full = m.overlayPalette(full)
+	}
+	if m.prompt.kind != promptNone {
+		full = m.renderPrompt(full)
 	}
 	return full
 }

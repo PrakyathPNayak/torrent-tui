@@ -138,19 +138,29 @@ func (m *Model) registerActions() {
 		},
 	})
 
-	// Add stubs — the actual Add dialog is built in a later loop.
+	// Add dialogs.
 	r.Register(action.Action{
-		ID: "transfer.add.magnet", Title: "Add magnet (paste URL prompt)",
+		ID: "transfer.add.magnet", Title: "Add magnet URI",
 		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"a"},
 		Run: func() (string, error) {
-			return "add-magnet dialog: TODO (loop adds: input prompt)", nil
+			m.prompt = newPrompt(promptAddMagnet, "Add magnet URI", "magnet:?xt=urn:btih:...")
+			return "", nil
 		},
 	})
 	r.Register(action.Action{
-		ID: "transfer.add.file", Title: "Add .torrent file",
+		ID: "transfer.add.file", Title: "Add .torrent file by path",
 		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"A"},
 		Run: func() (string, error) {
-			return "add-file dialog: TODO (loop adds: file picker)", nil
+			m.prompt = newPrompt(promptAddFile, "Add .torrent file", "/path/to/file.torrent")
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.add.hash", Title: "Add by infohash",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"H"},
+		Run: func() (string, error) {
+			m.prompt = newPrompt(promptAddHash, "Add by infohash (40 hex chars)", "")
+			return "", nil
 		},
 	})
 }

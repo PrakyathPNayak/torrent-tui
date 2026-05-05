@@ -1,0 +1,112 @@
+package tui
+
+import (
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/bubbles/textinput"
+	"github.com/charmbracelet/lipgloss"
+)
+
+// promptKind tells handleSubmit how to interpret the input value.
+type promptKind int
+
+const (
+	promptNone promptKind = iota
+	promptAddMagnet
+	promptAddFile
+	promptAddHash
+	promptRename
+)
+
+// prompt is a single-line modal text prompt. We keep it minimal — multi-field
+// dialogs (rich add) will compose multiple prompts in sequence.
+type prompt struct {
+	kind   promptKind
+	title  string
+	hint   string
+	input  textinput.Model
+	target string // optional context (e.g. infohash being renamed)
+}
+
+func newPrompt(kind promptKind, title, placeholder string) prompt {
+	ti := textinput.New()
+	ti.Placeholder = placeholder
+	ti.Focus()
+	ti.CharLimit = 4096
+	ti.Width = 80
+	return prompt{kind: kind, title: title, input: ti}
+}
+
+func (m *Model) renderPrompt(base string) string {
+	if m.prompt.kind == promptNone {
+		return base
+	}
+	w := m.width * 3 / 4
+	if w < 60 {
+		w = m.width - 4
+	}
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(m.thm.BorderFocus).
+		Padding(1, 2).Width(w)
+	body := strings.Join([]string{
+		lipgloss.NewStyle().Bold(true).Foreground(m.thm.Accent).Render(m.prompt.title),
+		"",
+		m.prompt.input.View(),
+		"",
+		lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("enter to submit · esc to cancel"),
+	}, "\n")
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box.Render(body))
+}
+
+func (m *Model) updatePrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch k := msg.(type) {
+	case tea.KeyMsg:
+		switch k.String() {
+		case "esc":
+			m.prompt = prompt{}
+			return m, nil
+		case "enter":
+			val := strings.TrimSpace(m.prompt.input.Value())
+			kind := m.prompt.kind
+			target := m.prompt.target
+			m.prompt = prompt{}
+			return m, m.handlePromptSubmit(kind, val, target)
+		}
+	}
+	var cmd tea.Cmd
+	m.prompt.input, cmd = m.prompt.input.Update(msg)
+	return m, cmd
+}
+
+func (m *Model) handlePromptSubmit(kind promptKind, val, target string) tea.Cmd {
+	if val == "" {
+		return nil
+	}
+	cfg := m.cfg.Get()
+	switch kind {
+	case promptAddMagnet:
+		_, err := m.eng.AddMagnet(val, defaultAddOptions(cfg))
+		return statusCmd(addResult("magnet", err))
+	case promptAddFile:
+		_, err := m.eng.AddFile(val, defaultAddOptions(cfg))
+		return statusCmd(addResult("file", err))
+	case promptAddHash:
+		_, err := m.eng.AddInfoHash(val, defaultAddOptions(cfg))
+		return statusCmd(addResult("infohash", err))
+	case promptRename:
+		_ = target
+		return statusCmd(statusMsg{text: "rename: not yet implemented", err: false})
+	}
+	return nil
+}
+
+func addResult(kind string, err error) statusMsg {
+	if err != nil {
+		return statusMsg{text: "add " + kind + ": " + err.Error(), err: true}
+	}
+	return statusMsg{text: "added " + kind, err: false}
+}
+
+func statusCmd(s statusMsg) tea.Cmd { return func() tea.Msg { return s } }
