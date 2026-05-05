@@ -26,7 +26,7 @@ func (m *Model) renderRSSTab(w, h int) string {
 
 	var feedRows []string
 	feedRows = append(feedRows, lipgloss.NewStyle().Bold(true).Foreground(thm.Subtle).
-		Render(fmt.Sprintf("%-20s %-30s %-19s %5s %5s", "Feed", "Last error", "Last fetch", "Items", "Errs")))
+		Render(fmt.Sprintf("%-20s %-30s %-19s %-19s %5s %5s", "Feed", "Last error", "Last fetch", "Next fetch", "Items", "Errs")))
 	for _, f := range feeds {
 		errMsg := f.LastError
 		if errMsg == "" {
@@ -36,8 +36,17 @@ func (m *Model) renderRSSTab(w, h int) string {
 		if !f.LastFetch.IsZero() {
 			fetched = f.LastFetch.Format("2006-01-02 15:04:05")
 		}
-		row := fmt.Sprintf("%-20s %-30s %-19s %5d %5d",
-			truncate(f.Name, 20), truncate(errMsg, 30), fetched, f.Items, f.Errors)
+		nextStr := "-"
+		if !f.NextFetch.IsZero() {
+			d := time.Until(f.NextFetch).Round(time.Second)
+			if d < 0 {
+				nextStr = "due"
+			} else {
+				nextStr = d.String()
+			}
+		}
+		row := fmt.Sprintf("%-20s %-30s %-19s %-19s %5d %5d",
+			truncate(f.Name, 20), truncate(errMsg, 30), fetched, truncate(nextStr, 19), f.Items, f.Errors)
 		s := lipgloss.NewStyle()
 		if f.Errors > 0 {
 			s = s.Foreground(thm.Warn)
