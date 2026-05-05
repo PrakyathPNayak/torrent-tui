@@ -19,6 +19,9 @@ import (
 	"torrent-tui/internal/stats"
 	"torrent-tui/internal/tracker"
 	"torrent-tui/internal/tui"
+	"torrent-tui/internal/uilock"
+
+	"golang.org/x/term"
 )
 
 func main() {
@@ -28,11 +31,40 @@ func main() {
 		version   = flag.Bool("version", false, "print version and exit")
 		headless  = flag.Bool("headless", false, "run engine only, no TUI (for daemon/Web API mode)")
 		importQbt = flag.String("import-qbt", "", "import qBittorrent.ini and write to -config, then exit")
+		setLock   = flag.Bool("set-ui-lock", false, "prompt for a UI-lock password, write its hash to -config, then exit")
 	)
 	flag.Parse()
 
 	if *version {
 		fmt.Println("torrent-tui 0.1.0")
+		return
+	}
+	if *setLock {
+		fmt.Fprint(os.Stderr, "new ui-lock password (empty to disable): ")
+		pw, err := os.ReadFile("/dev/stdin")
+		_ = pw
+		_ = err
+		// Use uilock helpers indirectly: fall back to plain stdin if not a tty.
+		var hashed string
+		if h, err := readPasswordOrEmpty(); err == nil {
+			if h != "" {
+				hashed = uilock.Hash(h)
+			}
+		}
+		base, _ := config.Load(*cfgPath)
+		if base == nil {
+			base = config.Defaults()
+		}
+		base.Security.UILockHash = hashed
+		if err := config.Save(*cfgPath, base); err != nil {
+			fmt.Fprintln(os.Stderr, "save:", err)
+			os.Exit(1)
+		}
+		if hashed == "" {
+			fmt.Fprintln(os.Stderr, "ui-lock disabled")
+		} else {
+			fmt.Fprintln(os.Stderr, "ui-lock password set")
+		}
 		return
 	}
 	if *importQbt != "" {
@@ -53,6 +85,12 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "config:", err)
 		os.Exit(1)
+	}
+	if !*headless && cfg.Security.UILockHash != "" {
+		if err := uilock.Prompt(cfg.Security.UILockHash); err != nil {
+			fmt.Fprintln(os.Stderr, "ui-lock:", err)
+			os.Exit(1)
+		}
 	}
 	if *printCfg {
 		_ = config.Save("/dev/stdout", cfg)
@@ -162,4 +200,19 @@ func signalContext() (context.Context, context.CancelFunc) {
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	go func() { <-c; cancel() }()
 	return ctx, cancel
+}
+
+// readPasswordOrEmpty asks for a password without echoing. Empty input is
+// returned as "" rather than an error so the caller can use that to disable
+// the UI lock.
+func readPasswordOrEmpty() (string, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return "", nil
+	}
+	pw, err := term.ReadPassword(int(os.Stdin.Fd()))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", err
+	}
+	return string(pw), nil
 }
