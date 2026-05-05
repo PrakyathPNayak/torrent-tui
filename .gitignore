@@ -1,0 +1,10 @@
+/torrent-tui
+/dist/
+*.test
+*.out
+.vscode/
+.idea/
+*.swp
+.DS_Store
+/data/
+/tmp/
