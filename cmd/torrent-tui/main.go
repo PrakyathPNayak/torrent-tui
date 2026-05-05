@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"torrent-tui/internal/api"
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/rss"
@@ -66,6 +67,11 @@ func main() {
 	}
 	rssSvc := rss.New(mgr, rssAdder)
 	rssSvc.Start(ctx)
+
+	apiSrv := api.New(mgr, eng)
+	if err := apiSrv.Start(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "warn: webapi:", err)
+	}
 
 	if *headless {
 		<-ctx.Done()
