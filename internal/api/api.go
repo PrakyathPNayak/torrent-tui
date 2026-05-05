@@ -119,6 +119,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v2/torrents/setCategory", s.requireAuth(s.torrentsSetCategory))
 	mux.HandleFunc("/api/v2/torrents/addTags", s.requireAuth(s.torrentsAddTags))
 	mux.HandleFunc("/api/v2/torrents/removeTags", s.requireAuth(s.torrentsRemoveTags))
+	mux.HandleFunc("/api/v2/torrents/categories", s.requireAuth(s.torrentsCategories))
+	mux.HandleFunc("/api/v2/torrents/createCategory", s.requireAuth(s.torrentsCreateCategory))
+	mux.HandleFunc("/api/v2/torrents/editCategory", s.requireAuth(s.torrentsCreateCategory))
+	mux.HandleFunc("/api/v2/torrents/removeCategories", s.requireAuth(s.torrentsRemoveCategories))
 	mux.HandleFunc("/api/v2/torrents/add", s.requireAuth(s.torrentsAdd))
 }
 
@@ -608,6 +612,48 @@ func (s *Server) torrentsRemoveTags(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		_ = s.eng.SetTags(h, kept)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsCategories returns {name: {name, savePath}} for the configured
+// categories — qBittorrent compatibility for clients that read this map to
+// populate their category dropdown.
+func (s *Server) torrentsCategories(w http.ResponseWriter, r *http.Request) {
+	type entry struct {
+		Name     string `json:"name"`
+		SavePath string `json:"savePath"`
+	}
+	out := map[string]entry{}
+	for name, sp := range s.eng.Config().Categories {
+		out[name] = entry{Name: name, SavePath: sp}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// torrentsCreateCategory creates or replaces the named category and persists
+// to config. editCategory shares the same handler — qBit semantics are
+// upsert-on-name.
+func (s *Server) torrentsCreateCategory(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.FormValue("category"))
+	if name == "" {
+		http.Error(w, "missing category", http.StatusBadRequest)
+		return
+	}
+	sp := r.FormValue("savePath")
+	s.eng.UpsertCategory(name, sp)
+	w.WriteHeader(http.StatusOK)
+}
+
+// torrentsRemoveCategories removes named categories (newline-separated).
+func (s *Server) torrentsRemoveCategories(w http.ResponseWriter, r *http.Request) {
+	for _, name := range strings.Split(r.FormValue("categories"), "\n") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		s.eng.RemoveCategory(name)
 	}
 	w.WriteHeader(http.StatusOK)
 }

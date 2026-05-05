@@ -928,6 +928,41 @@ func (e *Engine) SetTags(hash string, tags []string) error {
 	return nil
 }
 
+// Config returns the live config snapshot. Callers must not mutate the returned
+// pointer; use cfg.Manager.Replace for changes.
+func (e *Engine) Config() *config.Config { return e.cfg.Get() }
+
+// UpsertCategory adds or replaces a named category and persists via the config
+// manager so subscribers (TUI sidebar, hot-reload watchers) observe it.
+func (e *Engine) UpsertCategory(name, savePath string) {
+	cur := e.cfg.Get()
+	next := *cur
+	next.Categories = map[string]string{}
+	for k, v := range cur.Categories {
+		next.Categories[k] = v
+	}
+	next.Categories[name] = savePath
+	e.cfg.Replace(&next)
+	_ = config.Save(e.cfg.Path(), &next)
+}
+
+// RemoveCategory deletes a named category from config.
+func (e *Engine) RemoveCategory(name string) {
+	cur := e.cfg.Get()
+	if _, ok := cur.Categories[name]; !ok {
+		return
+	}
+	next := *cur
+	next.Categories = map[string]string{}
+	for k, v := range cur.Categories {
+		if k != name {
+			next.Categories[k] = v
+		}
+	}
+	e.cfg.Replace(&next)
+	_ = config.Save(e.cfg.Path(), &next)
+}
+
 // AltSpeedActive returns whether the alternate speed profile is currently engaged.
 func (e *Engine) AltSpeedActive() bool { return e.cfg.Get().Speed.UseAlt }
 

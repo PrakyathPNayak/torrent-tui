@@ -29,6 +29,7 @@ type Config struct {
 	Watch     Watch     `toml:"watch"`
 	Tracker   Tracker   `toml:"tracker"`
 	AutoCat   []AutoCatRule `toml:"auto_categorize"`
+	Categories map[string]string `toml:"categories"` // name -> default save path
 	Profile   string    `toml:"profile"` // active profile name (informational)
 }
 
