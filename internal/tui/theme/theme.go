@@ -75,6 +75,14 @@ func ByName(name string) Theme {
 		return Light()
 	case "dracula":
 		return Dracula()
+	case "catppuccin":
+		return Catppuccin()
+	case "nord":
+		return Nord()
+	case "gruvbox":
+		return Gruvbox()
+	case "solarized":
+		return Solarized()
 	default:
 		return Dark()
 	}
