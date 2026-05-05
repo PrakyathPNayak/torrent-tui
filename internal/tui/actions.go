@@ -122,6 +122,11 @@ func (m *Model) registerActions() {
 		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Recheck, "rechecking %d") },
 	})
 	r.Register(action.Action{
+		ID: "transfer.reannounce", Title: "Force re-announce",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"A"},
+		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Reannounce, "reannounced %d") },
+	})
+	r.Register(action.Action{
 		ID: "transfer.remove", Title: "Remove torrent (keep files)",
 		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"x"},
 		Run: func() (string, error) {

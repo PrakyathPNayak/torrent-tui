@@ -469,6 +469,23 @@ func (e *Engine) Recheck(hash string) error {
 	return nil
 }
 
+// Reannounce forces an immediate announce to all trackers attached to the
+// torrent. anacrolix/torrent doesn't expose an explicit reannounce verb, so
+// we re-set the announce list via ModifyTrackers which causes the announcer
+// to emit fresh events.
+func (e *Engine) Reannounce(hash string) error {
+	_, t, err := e.lookup(hash)
+	if err != nil {
+		return err
+	}
+	mi := t.Metainfo()
+	al := mi.UpvertedAnnounceList()
+	if len(al) > 0 {
+		t.ModifyTrackers(al)
+	}
+	return nil
+}
+
 // Snapshots returns an immutable list of all torrents in the engine.
 func (e *Engine) Snapshots() []Snapshot {
 	e.mu.RLock()
