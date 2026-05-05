@@ -454,19 +454,73 @@ func (m *Model) renderStatus() string {
 	return lipgloss.NewStyle().Width(m.width).Background(m.thm.StatusBg).Foreground(m.thm.StatusFg).Render(bar)
 }
 
+// renderHelp shows actions split into a "Pane" section (the currently focused
+// context) and a "Global" section. Items missing a Help string fall back to
+// the Title so every binding shows something useful.
 func (m *Model) renderHelp() string {
 	ctx := m.currentContext()
 	acts := m.reg.AllForContext(ctx)
-	var rows []string
-	rows = append(rows, lipgloss.NewStyle().Bold(true).Foreground(m.thm.Accent).Render("Help — "+string(ctx)))
-	rows = append(rows, "")
+
+	var pane, global []*action.Action
 	for _, a := range acts {
-		keys := strings.Join(a.Keys, " / ")
-		rows = append(rows, fmt.Sprintf("  %-12s  %s", keys, a.Title))
+		isGlobal := false
+		for _, c := range a.Contexts {
+			if c == action.CtxGlobal {
+				isGlobal = true
+				break
+			}
+		}
+		if isGlobal && ctx != action.CtxGlobal {
+			global = append(global, a)
+		} else {
+			pane = append(pane, a)
+		}
 	}
+
+	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(m.thm.Accent)
+	sectionStyle := lipgloss.NewStyle().Bold(true).Foreground(m.thm.Warn)
+	keyStyle := lipgloss.NewStyle().Foreground(m.thm.Accent)
+	subtle := lipgloss.NewStyle().Foreground(m.thm.Subtle)
+
+	var rows []string
+	rows = append(rows, titleStyle.Render(fmt.Sprintf("Help — %s pane", ctx)))
 	rows = append(rows, "")
-	rows = append(rows, lipgloss.NewStyle().Foreground(m.thm.Subtle).Render("press ? or esc to close"))
-	return lipgloss.NewStyle().Width(m.width).Height(m.height).Padding(2, 4).Render(strings.Join(rows, "\n"))
+
+	render := func(label string, list []*action.Action) {
+		if len(list) == 0 {
+			return
+		}
+		rows = append(rows, sectionStyle.Render(label))
+		for _, a := range list {
+			keys := strings.Join(a.Keys, " / ")
+			if keys == "" {
+				keys = "—"
+			}
+			desc := a.Help
+			if desc == "" {
+				desc = a.Title
+			}
+			rows = append(rows, fmt.Sprintf("  %s  %s", keyStyle.Render(padRight(keys, 14)), desc))
+		}
+		rows = append(rows, "")
+	}
+	render("This pane", pane)
+	render("Global", global)
+	rows = append(rows, subtle.Render("press ? or esc to close"))
+
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(m.thm.BorderFocus).
+		Padding(1, 2).
+		Render(strings.Join(rows, "\n"))
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
+}
+
+func padRight(s string, n int) string {
+	if len(s) >= n {
+		return s
+	}
+	return s + strings.Repeat(" ", n-len(s))
 }
 
 func (m *Model) overlayPalette(base string) string {
