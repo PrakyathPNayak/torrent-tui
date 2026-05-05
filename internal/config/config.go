@@ -27,7 +27,17 @@ type Config struct {
 	Hooks     Hooks     `toml:"hooks"`
 	Security  Security  `toml:"security"`
 	Watch     Watch     `toml:"watch"`
+	Tracker   Tracker   `toml:"tracker"`
 	Profile   string    `toml:"profile"` // active profile name (informational)
+}
+
+// Tracker is the embedded announce-only HTTP tracker config.
+type Tracker struct {
+	Enabled         bool `toml:"enabled"`
+	Bind            string `toml:"bind"`              // e.g. ":6969"
+	IntervalSecs    int  `toml:"interval_secs"`       // default 1800
+	MinIntervalSecs int  `toml:"min_interval_secs"`   // default 60
+	MaxStalenessSecs int `toml:"max_staleness_secs"`  // default 2700
 }
 
 type General struct {

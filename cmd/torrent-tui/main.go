@@ -15,6 +15,7 @@ import (
 	"torrent-tui/internal/hooks"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/stats"
+	"torrent-tui/internal/tracker"
 	"torrent-tui/internal/tui"
 )
 
@@ -83,6 +84,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "warn: stats:", err)
 	} else {
 		st.Start(5*time.Second, 30*time.Second)
+	}
+
+	var trk *tracker.Tracker
+	if cfg.Tracker.Enabled {
+		trk = tracker.New(tracker.Config{
+			Bind:         cfg.Tracker.Bind,
+			Interval:     time.Duration(cfg.Tracker.IntervalSecs) * time.Second,
+			MinInterval:  time.Duration(cfg.Tracker.MinIntervalSecs) * time.Second,
+			MaxStaleness: time.Duration(cfg.Tracker.MaxStalenessSecs) * time.Second,
+		})
+		if err := trk.Start(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "warn: tracker:", err)
+			trk = nil
+		}
 	}
 
 	if *headless {
