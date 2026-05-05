@@ -21,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"torrent-tui/internal/config"
+	"torrent-tui/internal/autocat"
 	"torrent-tui/internal/ipfilter"
 	tstorage "torrent-tui/internal/storage"
 )
@@ -145,6 +146,7 @@ type Engine struct {
 	global  *History
 	store   *tstorage.Store
 	ipf     *ipfilter.Filter
+	cat     *autocat.Engine
 }
 
 // New constructs an Engine but does not start background loops.
@@ -238,6 +240,7 @@ func New(mgr *config.Manager) (*Engine, error) {
 		global:  NewHistory(60 * 60),
 		store:   st,
 		ipf:     ipFilter,
+		cat:     autocat.New(cfg.AutoCat),
 	}, nil
 }
 
@@ -347,6 +350,7 @@ func (e *Engine) attach(t *torrent.Torrent, opts AddOptions, magnet string) *tor
 		case <-e.closing:
 			return
 		}
+		e.applyAutoCat(tm)
 		e.applyFileSelection(t, opts)
 		if !opts.StartPaused {
 			t.DownloadAll()
@@ -360,6 +364,39 @@ func (e *Engine) attach(t *torrent.Torrent, opts AddOptions, magnet string) *tor
 	}
 	e.emit(Event{Kind: "added", InfoHash: t.InfoHash().HexString(), Message: t.Name(), At: time.Now()})
 	return tm
+}
+
+// applyAutoCat consults the rule engine and applies category/tags/savepath
+// when the rules match and the user hasn't supplied an explicit value.
+func (e *Engine) applyAutoCat(tm *torrentMeta) {
+	if e.cat == nil {
+		return
+	}
+	info := tm.t.Info()
+	if info == nil {
+		return
+	}
+	mi := tm.t.Metainfo()
+	tracker := ""
+	if al := mi.UpvertedAnnounceList(); len(al) > 0 && len(al[0]) > 0 {
+		tracker = al[0][0]
+	}
+	out := e.cat.Apply(autocat.Match{
+		Name:      tm.t.Name(),
+		Tracker:   tracker,
+		SizeBytes: tm.t.Length(),
+	})
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if tm.category == "" && out.Category != "" {
+		tm.category = out.Category
+	}
+	if len(tm.tags) == 0 && len(out.Tags) > 0 {
+		tm.tags = out.Tags
+	}
+	if tm.savePath == "" && out.SavePath != "" {
+		tm.savePath = out.SavePath
+	}
 }
 
 func (e *Engine) applyFileSelection(t *torrent.Torrent, opts AddOptions) {

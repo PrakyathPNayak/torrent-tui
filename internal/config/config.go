@@ -28,7 +28,23 @@ type Config struct {
 	Security  Security  `toml:"security"`
 	Watch     Watch     `toml:"watch"`
 	Tracker   Tracker   `toml:"tracker"`
+	AutoCat   []AutoCatRule `toml:"auto_categorize"`
 	Profile   string    `toml:"profile"` // active profile name (informational)
+}
+
+// AutoCatRule applies a category and tags to newly added torrents whose
+// metadata matches the rule. Rules are evaluated top-to-bottom; the first
+// match wins. An empty field is "any". NameRegex/TrackerRegex are RE2.
+type AutoCatRule struct {
+	Name         string   `toml:"name"`
+	NameRegex    string   `toml:"name_regex"`
+	TrackerRegex string   `toml:"tracker_regex"`
+	Extension    string   `toml:"extension"`     // e.g. ".mkv"
+	MinSizeMB    int64    `toml:"min_size_mb"`
+	MaxSizeMB    int64    `toml:"max_size_mb"`
+	Category     string   `toml:"category"`
+	Tags         []string `toml:"tags"`
+	SavePath     string   `toml:"save_path"`
 }
 
 // Tracker is the embedded announce-only HTTP tracker config.
