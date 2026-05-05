@@ -111,16 +111,92 @@ func (r *Registry) AllForContext(ctx Context) []*Action {
 	return out
 }
 
+// Search returns actions matching q ranked by fuzzy match quality. An empty
+// query returns all actions sorted alphabetically. The ranking favors
+// contiguous prefix matches in the title, then word-boundary matches, then
+// scattered subsequence matches; ties break alphabetically.
 func (r *Registry) Search(q string) []*Action {
 	q = strings.ToLower(strings.TrimSpace(q))
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := []*Action{}
-	for _, a := range r.actions {
-		if q == "" || strings.Contains(strings.ToLower(a.Title), q) || strings.Contains(strings.ToLower(string(a.ID)), q) {
+	if q == "" {
+		out := make([]*Action, 0, len(r.actions))
+		for _, a := range r.actions {
 			out = append(out, a)
 		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+		return out
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Title < out[j].Title })
+	type scored struct {
+		a *Action
+		s int
+	}
+	hits := []scored{}
+	for _, a := range r.actions {
+		t := strings.ToLower(a.Title)
+		id := strings.ToLower(string(a.ID))
+		score := fuzzyScore(q, t)
+		if s2 := fuzzyScore(q, id); s2 > score {
+			score = s2
+		}
+		if score <= 0 {
+			continue
+		}
+		hits = append(hits, scored{a, score})
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].s != hits[j].s {
+			return hits[i].s > hits[j].s
+		}
+		return hits[i].a.Title < hits[j].a.Title
+	})
+	out := make([]*Action, len(hits))
+	for i, h := range hits {
+		out[i] = h.a
+	}
 	return out
+}
+
+// fuzzyScore returns 0 if q is not a subsequence of s, otherwise a positive
+// integer where larger is a better match. Bonuses: contiguous run, prefix
+// alignment, word-boundary character, exact substring.
+func fuzzyScore(q, s string) int {
+	if q == "" {
+		return 1
+	}
+	if strings.HasPrefix(s, q) {
+		return 1000 + (100 - min(len(s), 100))
+	}
+	if i := strings.Index(s, q); i >= 0 {
+		return 600 + (50 - min(i, 50))
+	}
+	score := 0
+	qi := 0
+	prev := -2
+	prevCh := byte(' ')
+	for i := 0; i < len(s) && qi < len(q); i++ {
+		if s[i] == q[qi] {
+			score += 5
+			if i == prev+1 {
+				score += 8
+			}
+			if prevCh == ' ' || prevCh == '-' || prevCh == '_' || prevCh == '.' || prevCh == '/' {
+				score += 6
+			}
+			prev = i
+			qi++
+		}
+		prevCh = s[i]
+	}
+	if qi < len(q) {
+		return 0
+	}
+	return score
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
