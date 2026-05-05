@@ -136,8 +136,34 @@ type WebAPI struct {
 }
 
 type RSS struct {
-	Enabled     bool `toml:"enabled"`
-	RefreshMins int  `toml:"refresh_mins"`
+	Enabled     bool       `toml:"enabled"`
+	RefreshMins int        `toml:"refresh_mins"`
+	Feeds       []RSSFeed  `toml:"feeds"`
+	Rules       []RSSRule  `toml:"rules"`
+}
+
+// RSSFeed is one URL polled on a schedule.
+type RSSFeed struct {
+	Name        string `toml:"name"`
+	URL         string `toml:"url"`
+	Enabled     bool   `toml:"enabled"`
+	RefreshMins int    `toml:"refresh_mins"` // 0 = use global default
+}
+
+// RSSRule auto-downloads matching items.
+type RSSRule struct {
+	Name           string `toml:"name"`
+	Feed           string `toml:"feed"`            // "" = all feeds
+	Match          string `toml:"match"`           // substring (lowercase)
+	MatchRegex     string `toml:"match_regex"`     // optional regex
+	Reject         string `toml:"reject"`          // optional substring
+	RejectRegex    string `toml:"reject_regex"`    // optional regex
+	Category       string `toml:"category"`
+	Tags           []string `toml:"tags"`
+	SavePath       string `toml:"save_path"`
+	SmartEpisode   bool   `toml:"smart_episode"`   // skip seen S/E
+	MinIntervalSec int    `toml:"min_interval_sec"`
+	Enabled        bool   `toml:"enabled"`
 }
 
 type Search struct {

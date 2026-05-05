@@ -10,6 +10,7 @@ import (
 
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
+	"torrent-tui/internal/rss"
 	"torrent-tui/internal/search"
 	"torrent-tui/internal/tui/action"
 	"torrent-tui/internal/tui/theme"
@@ -84,6 +85,7 @@ type Model struct {
 
 	search     searchState
 	searchPump chan tea.Msg
+	rss        *rss.Service
 }
 
 // NewModel builds the TUI model and registers default actions.
@@ -329,7 +331,7 @@ func (m *Model) renderMain(w, h int) string {
 	case TabSearch:
 		return m.renderSearch(w, h)
 	case TabRSS:
-		return m.placeholder("RSS", "press a to add a feed", w, h)
+		return m.renderRSSTab(w, h)
 	case TabStats:
 		return m.renderStats(w, h)
 	case TabLog:

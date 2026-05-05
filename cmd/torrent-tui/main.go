@@ -10,6 +10,7 @@ import (
 
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
+	"torrent-tui/internal/rss"
 	"torrent-tui/internal/tui"
 )
 
@@ -53,18 +54,35 @@ func main() {
 	defer cancel()
 	eng.Start(ctx)
 
+	rssAdder := func(link string, opts rss.AddOptions) error {
+		eopts := engine.AddOptions{
+			SavePath:    opts.SavePath,
+			Category:    opts.Category,
+			Tags:        opts.Tags,
+			StartPaused: opts.StartPaused,
+		}
+		_, err := eng.AddMagnet(link, eopts)
+		return err
+	}
+	rssSvc := rss.New(mgr, rssAdder)
+	rssSvc.Start(ctx)
+
 	if *headless {
 		<-ctx.Done()
+		rssSvc.Stop()
 		eng.Close()
 		return
 	}
 
 	m := tui.NewModel(mgr, eng)
+	m.SetRSS(rssSvc)
 	if err := tui.Run(m); err != nil {
 		fmt.Fprintln(os.Stderr, "tui:", err)
+		rssSvc.Stop()
 		eng.Close()
 		os.Exit(1)
 	}
+	rssSvc.Stop()
 	eng.Close()
 }
 
