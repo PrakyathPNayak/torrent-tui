@@ -13,6 +13,7 @@ import (
 	"torrent-tui/internal/config"
 	"torrent-tui/internal/engine"
 	"torrent-tui/internal/hooks"
+	"torrent-tui/internal/qbtimport"
 	"torrent-tui/internal/rss"
 	"torrent-tui/internal/scheduler"
 	"torrent-tui/internal/stats"
@@ -22,15 +23,29 @@ import (
 
 func main() {
 	var (
-		cfgPath  = flag.String("config", config.DefaultPath(), "path to config.toml")
-		printCfg = flag.Bool("print-config", false, "print active config and exit")
-		version  = flag.Bool("version", false, "print version and exit")
-		headless = flag.Bool("headless", false, "run engine only, no TUI (for daemon/Web API mode)")
+		cfgPath   = flag.String("config", config.DefaultPath(), "path to config.toml")
+		printCfg  = flag.Bool("print-config", false, "print active config and exit")
+		version   = flag.Bool("version", false, "print version and exit")
+		headless  = flag.Bool("headless", false, "run engine only, no TUI (for daemon/Web API mode)")
+		importQbt = flag.String("import-qbt", "", "import qBittorrent.ini and write to -config, then exit")
 	)
 	flag.Parse()
 
 	if *version {
 		fmt.Println("torrent-tui 0.1.0")
+		return
+	}
+	if *importQbt != "" {
+		cfg, warns, err := qbtimport.Import(*importQbt)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "import:", err)
+			os.Exit(1)
+		}
+		if err := config.Save(*cfgPath, cfg); err != nil {
+			fmt.Fprintln(os.Stderr, "save:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "imported qBittorrent.ini -> %s (%d unmapped keys)\n", *cfgPath, len(warns))
 		return
 	}
 
