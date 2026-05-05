@@ -77,6 +77,9 @@ type Model struct {
 
 	prompt prompt
 	quitFn func()
+
+	showDetail bool
+	detailTab  detailTab
 }
 
 // NewModel builds the TUI model and registers default actions.
@@ -295,6 +298,15 @@ func (m *Model) sidebarItem(label string, active bool) string {
 func (m *Model) renderMain(w, h int) string {
 	switch m.tab {
 	case TabTransfers:
+		if m.showDetail {
+			topH := h / 2
+			if topH < 6 {
+				topH = h
+			}
+			top := m.renderTransfers(w, topH)
+			bot := m.renderDetail(w, h-topH)
+			return lipgloss.JoinVertical(lipgloss.Left, top, bot)
+		}
 		return m.renderTransfers(w, h)
 	case TabSearch:
 		return m.placeholder("Search", "press / to query, p to manage plugins", w, h)

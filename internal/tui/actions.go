@@ -156,10 +156,27 @@ func (m *Model) registerActions() {
 		},
 	})
 	r.Register(action.Action{
-		ID: "transfer.add.hash", Title: "Add by infohash",
-		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"H"},
+		ID: "transfer.detail.toggle", Title: "Toggle detail pane",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"enter", "v"},
+		Run: func() (string, error) { m.showDetail = !m.showDetail; return "", nil },
+	})
+	r.Register(action.Action{
+		ID: "transfer.detail.next", Title: "Next detail tab",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"]"},
 		Run: func() (string, error) {
-			m.prompt = newPrompt(promptAddHash, "Add by infohash (40 hex chars)", "")
+			if m.showDetail {
+				m.detailTab = (m.detailTab + 1) % detailTabCount
+			}
+			return "", nil
+		},
+	})
+	r.Register(action.Action{
+		ID: "transfer.detail.prev", Title: "Previous detail tab",
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"["},
+		Run: func() (string, error) {
+			if m.showDetail {
+				m.detailTab = (m.detailTab + detailTabCount - 1) % detailTabCount
+			}
 			return "", nil
 		},
 	})
