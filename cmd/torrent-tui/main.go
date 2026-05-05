@@ -43,6 +43,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "engine:", err)
 		os.Exit(1)
 	}
+	if n, err := eng.LoadAll(); err != nil {
+		fmt.Fprintln(os.Stderr, "warn: state restore:", err)
+	} else if n > 0 {
+		fmt.Fprintf(os.Stderr, "restored %d torrent(s) from state\n", n)
+	}
 
 	ctx, cancel := signalContext()
 	defer cancel()

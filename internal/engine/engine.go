@@ -21,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"torrent-tui/internal/config"
+	tstorage "torrent-tui/internal/storage"
 )
 
 // State is the high-level lifecycle state of a torrent.
@@ -128,17 +129,18 @@ type torrentMeta struct {
 
 // Engine is the wrapper. It is safe for concurrent use.
 type Engine struct {
-	mu       sync.RWMutex
-	cfg      *config.Manager
-	cl       *torrent.Client
-	meta     map[metainfo.Hash]*torrentMeta
-	events   chan Event
-	closing  chan struct{}
-	wg       sync.WaitGroup
-	dlLimit  *rate.Limiter
-	ulLimit  *rate.Limiter
-	dataDir  string
-	global   *History
+	mu      sync.RWMutex
+	cfg     *config.Manager
+	cl      *torrent.Client
+	meta    map[metainfo.Hash]*torrentMeta
+	events  chan Event
+	closing chan struct{}
+	wg      sync.WaitGroup
+	dlLimit *rate.Limiter
+	ulLimit *rate.Limiter
+	dataDir string
+	global  *History
+	store   *tstorage.Store
 }
 
 // New constructs an Engine but does not start background loops.
@@ -206,6 +208,11 @@ func New(mgr *config.Manager) (*Engine, error) {
 		return nil, fmt.Errorf("torrent.NewClient: %w", err)
 	}
 
+	st, err := tstorage.New(filepath.Join(cfg.General.DataDir, "state"))
+	if err != nil {
+		return nil, fmt.Errorf("create state store: %w", err)
+	}
+
 	return &Engine{
 		cfg:     mgr,
 		cl:      cl,
@@ -215,7 +222,8 @@ func New(mgr *config.Manager) (*Engine, error) {
 		dlLimit: dl,
 		ulLimit: ul,
 		dataDir: cfg.General.DataDir,
-		global:  NewHistory(60 * 60), // up to one hour of 1-Hz samples
+		global:  NewHistory(60 * 60),
+		store:   st,
 	}, nil
 }
 
@@ -259,7 +267,9 @@ func (e *Engine) AddMagnet(uri string, opts AddOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.registerTorrent(t, opts), nil
+	tm := e.attach(t, opts, uri)
+	e.persistRecord(tm, uri)
+	return t.InfoHash().HexString(), nil
 }
 
 // AddFile adds a torrent from a .torrent file path.
@@ -272,7 +282,9 @@ func (e *Engine) AddFile(path string, opts AddOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return e.registerTorrent(t, opts), nil
+	tm := e.attach(t, opts, "")
+	e.persistRecord(tm, "")
+	return t.InfoHash().HexString(), nil
 }
 
 // AddInfoHash adds a bare infohash (resume from DHT alone).
@@ -282,10 +294,15 @@ func (e *Engine) AddInfoHash(hashHex string, opts AddOptions) (string, error) {
 		return "", err
 	}
 	t, _ := e.cl.AddTorrentInfoHash(ih)
-	return e.registerTorrent(t, opts), nil
+	tm := e.attach(t, opts, "")
+	e.persistRecord(tm, "")
+	return t.InfoHash().HexString(), nil
 }
 
-func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
+// attach inserts a freshly-added anacrolix torrent into engine bookkeeping
+// and starts the post-metadata fixup goroutine. Returns the meta record so
+// callers (Add* and LoadAll) can mutate it before persisting.
+func (e *Engine) attach(t *torrent.Torrent, opts AddOptions, magnet string) *torrentMeta {
 	if opts.DisplayName != "" {
 		t.SetDisplayName(opts.DisplayName)
 	}
@@ -310,7 +327,6 @@ func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
 	e.meta[t.InfoHash()] = tm
 	e.mu.Unlock()
 
-	// On metadata, emit an event and apply file selection if requested.
 	go func() {
 		select {
 		case <-t.GotInfo():
@@ -321,6 +337,7 @@ func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
 		if !opts.StartPaused {
 			t.DownloadAll()
 		}
+		e.persistRecord(tm, magnet)
 		e.emit(Event{Kind: "metadata", InfoHash: t.InfoHash().HexString(), Message: t.Name(), At: time.Now()})
 	}()
 
@@ -328,7 +345,7 @@ func (e *Engine) registerTorrent(t *torrent.Torrent, opts AddOptions) string {
 		t.DisallowDataDownload()
 	}
 	e.emit(Event{Kind: "added", InfoHash: t.InfoHash().HexString(), Message: t.Name(), At: time.Now()})
-	return t.InfoHash().HexString()
+	return tm
 }
 
 func (e *Engine) applyFileSelection(t *torrent.Torrent, opts AddOptions) {
@@ -419,8 +436,10 @@ func (e *Engine) Remove(hash string, withFiles bool) error {
 	e.mu.Lock()
 	delete(e.meta, t.InfoHash())
 	e.mu.Unlock()
+	if e.store != nil {
+		_ = e.store.Delete(hash)
+	}
 	if withFiles && tm.savePath != "" {
-		// Best effort; never traverse outside save path.
 		path := filepath.Join(savePathFor(e.cfg.Get(), tm), name)
 		_ = os.RemoveAll(path)
 	}
