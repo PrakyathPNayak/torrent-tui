@@ -124,7 +124,7 @@ func (m *Model) registerActions() {
 	})
 	r.Register(action.Action{
 		ID: "transfer.reannounce", Title: "Force re-announce",
-		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"A"},
+		Contexts: []action.Context{action.CtxTransfer}, Keys: []string{"F"},
 		Run: func() (string, error) { return m.applyToCursorOrSelected(m.eng.Reannounce, "reannounced %d") },
 	})
 	r.Register(action.Action{
